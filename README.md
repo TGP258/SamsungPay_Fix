@@ -2,7 +2,7 @@
 
 一个最小化的 LSPosed 模块，用于修正 Samsung Wallet 在非国区 CSC 固件上把埃及国家 ISO `EG` 映射成服务区域 `US`，导致服务类型 `CN` 与设备区域不一致并阻断初始化的故障。
 
-本模块只修正国家、CSC 和服务区域判断，不伪造支付 Token、TSM 返回码、银行卡证书或交通卡开通结果。
+本模块修正国家、CSC 和服务区域判断，并提供两个默认关闭的实验开关：一个用于 Wallet 的中国交通卡总门禁 `TransitUtils.L()`，另一个只覆盖旧卡迁移资格 `TransitUtils.K(4/0x40, ...)` 的返回结果。实验开关只能解除对应的客户端判断，不伪造支付 Token、TSM 返回码、银行卡证书、eSE 状态、设备资格或交通卡开通结果。
 
 ## 问题背景
 
@@ -91,13 +91,14 @@ Samsung Wallet 的部分业务类不是启动时立即加载，所以仅在 `han
 - `java.lang.ClassLoader.loadClass(...)`
 - `dalvik.system.BaseDexClassLoader.findClass(...)`
 
-类加载完成后，如果类名为：
+类加载完成后，如果类名为以下任意一个，则立即给该类安装业务 hook：
 
 ```text
 com.samsung.android.spay.common.util.CountryISOSelector
+com.samsung.android.spay.vas.transportcard.utils.TransitUtils
 ```
 
-则立即给该类安装业务 hook。已经 hook 的 `Class` 会记录在集合中，避免重复安装。
+已经 hook 的 `Class` 会记录在集合中，避免重复安装。
 
 ## Hook 方法
 
@@ -112,6 +113,8 @@ com.samsung.android.spay.common.util.CountryISOSelector
 | `spay`, `spayfw` | `CountryISOSelector.d(...)` | before | 返回 `CN` |
 | `spay`, `spayfw` | `CountryISOSelector.b(...)` | before | 返回 `Country.CN` |
 | `spay` | `ServiceTypeTable.b(String)` | before | 输入为 `EG` 或 `EGY` 时返回 `CN` |
+| `spay` | `vas.transportcard.utils.TransitUtils.L()` | before | 实验开关开启时返回 `true` |
+| `spay` | `vas.transportcard.utils.TransitUtils.K(int, String)` | before | 仅旧卡迁移开关开启且 mask 为 `4` 或 `0x40` 时返回 `true` |
 
 `CountryISOSelector` 与 `ServiceTypeTable` 均使用 `hookAllMethods` 或指定参数类型的方式处理 Oracle JDK 编译时不可见的运行时类。
 
@@ -131,6 +134,60 @@ ClassLoader.loadClass / BaseDexClassLoader.findClass
 
 `ServiceTypeTable.b(String)` 是最后一道兜底。即使动态类 hook 因 Wallet 版本差异没有命中，只要国家输入仍为 `EG` 或 `EGY`，最终服务区域仍会被映射为 `CN`。
 
+### 实验性交通卡覆盖
+
+设置页提供两个互相独立的开关，默认都关闭。关闭时 Hook 不改变原方法结果。
+
+#### 1. 总门禁 `L()`
+
+Wallet 日志中的 `isTransitSupportedCHN()` 在当前 `5.5.95` 中没有保留可读方法名。实际总门禁是：
+
+```text
+com.samsung.android.spay.vas.transportcard.utils.TransitUtils.L(): boolean
+```
+
+`L()` 会检查演示功能开关、网络/旧机型条件、TSM 初始化状态和交通卡管理器状态。开关 `Fake isTransitSupportedCHN()` 打开后，模块在该方法执行前返回 `true`。
+
+这一层只负责恢复中国交通卡菜单、Deep Link 和部分 Activity 的入口。它不会让钱包凭空拥有新卡资格。
+
+#### 2. 旧卡迁移掩码 `K()`
+
+实体机上的交通卡页面目前展示的是账号中可迁移的三张旧卡，而不是无卡用户的新开卡资格页。点击琴岛通时，`TransitSupportCardsActivity.G()` 的 `TRANSIFER` 分支依次调用：
+
+```text
+TransitUtils.K(4, instanceId)
+TransitUtils.K(0x40, instanceId)
+```
+
+`K()` 要求 `TransitUtils.t() == 1`，检查 `ro.boot.carrierid`，之后读取该卡 `instanceIdCommon` 对应的整数位掩码。只有 `requestedMask & storedMask != 0` 才返回 `true`。实体机这两个掩码对应的存储位均为 `0`，所以两次调用都返回 `false`，UI 立即进入 `UNABLE_ADD_CARD` 并显示 `transfer_not_support_dialog_descr`。
+
+开关 `Fake transfer eligibility (K masks)` 打开后，`TransitUtils.K(int, String)` 仅在第一个参数为 `4` 或 `0x40` 时返回 `true`。其他 `K()` 调用、网络检测、维护期、eSE、TSM、服务端资格和真实迁移流程都不会被替换。
+
+这里没有直接 hook `isEseChnRegion` 或 `card ext flag`。前者位于 `TransitSupportCardsActivity.onLoadFinished()`，根据 CPLC 后有选择地过滤部分迁移卡；后者只是日志中的扩展卡信息为空，二者都不是点击琴岛通后进入不支持弹窗的直接分支。
+
+开关开启且命中时输出：
+
+```text
+SpayRegionFix: TransitUtils.K mask=0x4 -> true (experimental setting)
+SpayRegionFix: TransitUtils.K mask=0x40 -> true (experimental setting)
+```
+
+#### 设置传递
+
+设置使用只读的本地通道：
+
+```text
+SettingsActivity
+  -> SharedPreferences(spay_region_fix_settings)
+ModuleSettingsProvider(exported, read-only)
+  -> 只允许 com.samsung.android.spay / com.samsung.android.spayfw 对应 UID
+SpayRegionHook
+  -> ContentResolver.call() 读取 fake_transit_supported
+  -> ContentResolver.call() 读取 fake_transfer_eligibility
+```
+
+没有使用 `XSharedPreferences`，因为高版本 Android 上跨 UID 读取模块私有偏好并不可靠。Provider 不提供写入接口，其他普通应用也无法通过 UID 校验。
+
 ## 项目结构
 
 ```text
@@ -143,6 +200,9 @@ spay-region-fix/
 │       └── arrays.xml
 ├── src/
 │   └── com/ealina/spayregionfix/
+│       ├── ModuleSettings.java
+│       ├── ModuleSettingsProvider.java
+│       ├── SettingsActivity.java
 │       └── SpayRegionHook.java
 ├── build.ps1
 └── README.md
@@ -184,7 +244,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 输出：
 
 ```text
-dist/SpayRegionFix-1.0.0.apk
+dist/SpayRegionFix-1.2.0.apk
 ```
 
 构建脚本会在 `.signing/` 中生成本地调试签名并重复使用，避免每次构建 APK 签名发生变化。`.signing/`、`build/`、`dist/`、APK 和签名材料不会提交到 Git。
@@ -192,7 +252,7 @@ dist/SpayRegionFix-1.0.0.apk
 ## 安装与启用
 
 ```powershell
-adb install -r .\dist\SpayRegionFix-1.0.0.apk
+adb install -r .\dist\SpayRegionFix-1.2.0.apk
 ```
 
 在 LSPosed 中：
@@ -201,6 +261,13 @@ adb install -r .\dist\SpayRegionFix-1.0.0.apk
 2. 同时勾选 `com.samsung.android.spay` 和 `com.samsung.android.spayfw`。
 3. 建议关闭 CSC Changer 对这两个包的作用域，避免多个模块同时改写相同属性。
 4. 强制停止两个应用或重启手机。
+
+安装后可点击模块图标打开设置页。两个交通卡实验开关默认关闭：
+
+- 打开 `Fake isTransitSupportedCHN()` 可恢复交通卡菜单和 Activity 入口。
+- 打开 `Fake transfer eligibility (K masks)` 只绕过旧卡迁移列表中的 `K(4/0x40)` 阻断；它不会新增“开新卡”按钮，也不会保证迁移成功。
+
+修改开关后需要重新启动 Wallet，让相关方法重新执行。
 
 ```powershell
 adb shell am force-stop com.samsung.android.spay
@@ -215,7 +282,7 @@ adb shell am force-stop com.samsung.android.spayfw
 
 ```powershell
 adb logcat -c
-adb logcat -v time | Select-String "SpayRegionFix|CountryISOSelector|SpayCommonUtils"
+adb logcat -v time | Select-String "SpayRegionFix|CountryISOSelector|SpayCommonUtils|TransitUtils|TransitCardMenuFrame"
 ```
 
 模块成功加载时应出现类似日志：
@@ -227,6 +294,8 @@ SpayRegionFix: dynamic class loader hooks installed
 SpayRegionFix: CountryISOSelector.d -> CN hook installed
 SpayRegionFix: CountryISOSelector.b -> Country.CN hook installed
 SpayRegionFix: ServiceTypeTable.b EG/EGY -> CN fallback installed
+SpayRegionFix: TransitUtils.L hook installed (disabled by default)
+SpayRegionFix: TransitUtils.K(int, String) hook installed (disabled by default)
 ```
 
 修复生效后，Wallet 应显示：
@@ -236,6 +305,22 @@ SpayRegionFix: ServiceTypeTable.b EG/EGY -> CN fallback installed
 [SpayCommonUtils] current Service Type is CN
 [SpayCommonUtils] current Device's region is CN
 ```
+
+总门禁开关开启并命中后，应出现：
+
+```text
+SpayRegionFix: TransitUtils.L -> true (experimental setting)
+[TransitCardMenuFrame] TransitCardMenuFrame()
+```
+
+点击旧迁移卡时，第二个开关命中后应出现类似日志：
+
+```text
+SpayRegionFix: TransitUtils.K mask=0x4 -> true (experimental setting)
+[TransitSupportCardsActivity] card type: TRANSIT_CARD_TYPE_JINAN
+```
+
+如果只看到 `K` 命中但随后仍失败，说明页面已经越过旧卡迁移标志，新的失败点位于后续 eSE、TSM、服务端或真实迁移流程。
 
 如果动态类 hook 没命中，但 `ServiceTypeTable` fallback 命中，主初始化流程仍可继续，因为最终服务区域已经被修正为 `CN`。
 
@@ -247,6 +332,12 @@ SpayRegionFix: ServiceTypeTable.b EG/EGY -> CN fallback installed
 - 基础钱包服务可以使用。
 - 地区判断不再是初始化无响应的阻塞点。
 - 本次修复没有修改银行卡或交通卡的安全数据。
+- 交通卡实验开关关闭时，Wallet 仍输出 `isTransitSupportedCHN:false` 并移除交通卡菜单。
+- 打开总门禁开关并重启 Wallet 后，`TransitUtils.L()` 命中并返回 `true`，交通卡入口可以被重建。
+- 可以进入 `TransitSupportCardsActivity`，当前页面列出的是账号中可迁移的上海公共交通卡、琴岛通和泉城通等旧卡。
+- 点击泉城通时日志为 `TRANSIT_CARD_TYPE_JINAN`，随后 `K(4)` 与 `K(0x40)` 均返回 `false`，触发“不支持迁移”弹窗。
+- `K(4/0x40)` 覆盖开关已加入 `1.2.0`，实体机实际迁移结果待验证。
+- 本次分析没有迁移已有交通卡，也没有执行真实开卡或付款。
 
 ## 仍存在的问题
 
@@ -277,9 +368,9 @@ smp_need_sync_mkt_agree_from_wallet=false
 
 这一问题有继续排查和修复的可能，但应单独 hook 推送初始化类并记录异常，不能直接伪造 Token。可检查网络、Google Play Services、FCM 注册状态和 Wallet 数据，再决定是否清除推送注册并重新初始化。
 
-### 2. 没有交通卡入口，琴岛通提示机型不支持
+### 2. 交通卡入口与旧卡迁移资格是两层检查
 
-实体机日志显示：
+实体机日志显示，总门禁关闭时会移除交通卡入口：
 
 ```text
 [TransitUtils] isTransitSupportedCHN:false
@@ -295,27 +386,39 @@ plain_int_dashboard_item_available_count_for_TRANSIT_CARD=0
 plain_int_dashboard_item_total_count_for_TRANSIT_CARD=0
 ```
 
-Wallet APK 实际已经包含中国交通卡模块，例如 `TransitCnMainActivity`、`TransitRegistrationActivity`、`TransitProvider` 和 CN 交通卡资源。直接启动中国交通卡 Activity 仍会立即退出，说明问题不是按钮渲染丢失，而是能力检测明确返回了不支持。
+第一层是 `TransitUtils.L()` 总门禁。`Fake isTransitSupportedCHN()` 在实体机上已验证可以恢复交通卡菜单和 Activity 入口。
 
-琴岛通侧日志还显示 Samsung 服务绑定失败：
+第二层发生在 `TransitSupportCardsActivity` 的旧卡迁移列表。点击泉城通时，实际日志为：
 
 ```text
-Transit-SDK: BRAND---samsung
-Transit-SDK: MODEL---SM-S911B
-Transit-SDK: MANUFACTURER---samsung
-Transit-SDK: DEVICE---dm1q
-Transit-SDK: Start samsung service
-DeviceIdService: bindService failed. e=not supported service
+[TransitSupportCardsActivity] onItem click pos: 2
+[TransitSupportCardsActivity] card type: TRANSIT_CARD_TYPE_JINAN
+[TransitUtils] transit card transfer type: 0
+[EseController] checkEligibilityforPay, mNumOfDownloadingOrDeleting = 0
+[BinaryCheckerUtil] getNeedFToFN [0]
+[TransitUtils] card ext flag is empty
+Dialog ... TransitSupportCardsActivity.G:134
 ```
 
-服务端侧还出现了设备字段没有被认可的结果，包括 `manufacturer=other`、空 `model`、空 `brand` 和 `tradeSwitchSP=false`。
+`G()` 对 `TRANSIFER` 分支先调用 `K(4, instanceId)`，失败后再调用 `K(0x40, instanceId)`。两者都返回 `false` 时直接显示 `UNABLE_ADD_CARD`，消息来自 `transfer_not_support_dialog_descr`。
+
+`K()` 不是普通机型白名单。它要求 `TransitUtils.t() == 1`，检查 `ro.boot.carrierid`，读取 `instanceIdCommon` 对应的整数位掩码，最后执行 `requestedMask & storedMask`。本机存储位为 `0`，因此这两个调用必然失败。
+
+已经排除的旁支：
+
+- `[BinaryCheckerUtil] getNeedFToFN [0]` 和当前版本检查均通过。
+- `card ext flag is empty` 只表示扩展卡信息为空，不是本次弹窗的直接分支条件。
+- `isEseChnRegion false` 位于 `onLoadFinished()`，按 CPLC 后有选择地过滤部分迁移卡；本次三张旧卡仍能显示，说明它不是点击失败的根因。
+- 琴岛通 App 自身还会检查设备、服务绑定和服务端资格；本模块只作用于 `spay/spayfw`，不会改变第三方琴岛通 App 的“不支持此机型”判断。
+
+因此 `1.2.0` 新增 `Fake transfer eligibility (K masks)`，只覆盖 `K(4)` 与 `K(0x40)`。绕过这一层后，代码仍会进入 `TransitUtils.N(card, 5, context)` 及后续迁移流程。
 
 结论：
 
-- 仅 hook `isTransitSupportedCHN()` 返回 `true`，最多只能强行显示入口。
-- 没有匹配的 TSM 服务、设备认证、eSE 配置和服务端白名单时，后续开卡仍会失败。
-- 当前 Xposed 模块不能可靠解决真实开卡。
-- 真正解决通常需要国区系统组件、正确 OMC/CSC、对应 TSM 服务和厂商侧设备能力，以及交通卡服务方的设备资格。
+- 总门禁 Hook 解决“没有交通卡入口”这一层，并已在实体机验证。
+- `K` Hook 可以继续越过旧卡迁移标志，但是否能真正迁移成功仍取决于维护期、eSE、TSM、服务端授权、卡片状态和真实写卡。
+- 如果 `K` 已命中后仍失败，应继续根据新的日志定位下一层，而不应继续无条件伪造所有资格方法。
+- 真正稳定开卡通常需要国区系统组件、正确 OMC/CSC、对应 TSM 服务、eSE 设备能力及交通卡服务方资格。
 
 ### 3. 添加银行卡报 `CA_1199 / 7061:tsm内部失败`
 
@@ -358,8 +461,8 @@ resultMessage: 7061:tsm内部失败
 | --- | --- | --- |
 | 地区 `EG -> US` 导致初始化无响应 | 已修复 | 可以，已在实体机验证 |
 | `SMP token=()` 推送状态提示 | 未完全定位 | 可能可以独立修复，但不是地区问题 |
-| 中国交通卡入口消失 | 根因已定位 | 不能可靠解决，强行显示入口也无法保证开卡 |
-| 琴岛通提示机型不支持 | 设备/TSM 资格不匹配 | 不能仅靠 Java hook 解决 |
+| 中国交通卡入口消失 | 总门禁 hook 已实现并验证 | 可以恢复入口和交通卡 Activity |
+| 旧卡迁移点击后提示不支持 | `K(4/0x40)` 位掩码均失败 | `1.2.0` 已增加精确覆盖，待实体机验证后续流程 |
 | 银行卡 `CA_1199 / 7061` | 缺少 `com.unionpay.tsmservice` | 不能安全解决，需要真实国区 TSM 组件和服务资格 |
 
-本项目的边界是修正错误的地区初始化。支付卡和交通卡的真实开通依赖安全组件、设备证书、TSM、eSE、厂商签名及服务端授权，不应通过伪造返回码或安全状态绕过。
+本项目的边界是修正错误的地区初始化，并提供可关闭的交通卡总门禁与旧卡迁移掩码实验覆盖。支付卡和交通卡的真实开通仍依赖安全组件、设备证书、卡种元数据、TSM、eSE、厂商签名及服务端授权，不应通过伪造返回码或安全状态绕过。

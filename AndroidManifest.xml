@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ealina.spayregionfix"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="3"
+    android:versionName="1.2.0">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -14,12 +14,30 @@
         android:label="Spay CN Region Fix"
         android:supportsRtl="true">
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="true"
+            android:label="Spay CN Region Fix"
+            android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <provider
+            android:name=".ModuleSettingsProvider"
+            android:authorities="com.ealina.spayregionfix.settings"
+            android:enabled="true"
+            android:exported="true"
+            android:grantUriPermissions="false" />
+
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Force Samsung Wallet and Pay Framework to use the CN service region." />
+            android:value="Fix Samsung Wallet CN region detection and optionally override experimental transit eligibility gates." />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />
