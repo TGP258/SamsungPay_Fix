@@ -187,7 +187,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 dist/SpayRegionFix-1.0.0.apk
 ```
 
-构建脚本会在 `build/` 中生成本地调试签名。`build/`、`dist/`、APK 和签名材料不会提交到 Git。
+构建脚本会在 `.signing/` 中生成本地调试签名并重复使用，避免每次构建 APK 签名发生变化。`.signing/`、`build/`、`dist/`、APK 和签名材料不会提交到 Git。
 
 ## 安装与启用
 

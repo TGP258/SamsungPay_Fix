@@ -7,6 +7,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $build = Join-Path $root "build"
 $dist = Join-Path $root "dist"
+$signing = Join-Path $root ".signing"
 
 if (-not (Test-Path -LiteralPath $build)) {
     New-Item -ItemType Directory -Path $build | Out-Null
@@ -97,7 +98,10 @@ $aligned = Join-Path $build "aligned.apk"
 & (Join-Path $buildTools.FullName "zipalign.exe") -f -p 4 $unsigned $aligned
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
 
-$keystore = Join-Path $build "debug.keystore"
+if (-not (Test-Path -LiteralPath $signing)) {
+    New-Item -ItemType Directory -Path $signing | Out-Null
+}
+$keystore = Join-Path $signing "debug.keystore"
 $alias = "spayregionfix"
 if (-not (Test-Path -LiteralPath $keystore)) {
     & keytool -genkeypair -keystore $keystore -storepass android -alias $alias `
@@ -120,3 +124,4 @@ Write-Host "Built: $output"
 Write-Host "Android SDK: $sdk"
 Write-Host "Build tools: $($buildTools.Name)"
 Write-Host "Xposed API: $XposedApi"
+Write-Host "Signing key: $keystore"

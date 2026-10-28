@@ -11,6 +11,7 @@ dist/
 *.class
 
 # Signing material
+.signing/
 *.keystore
 *.jks
 *.p12
