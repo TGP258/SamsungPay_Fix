@@ -1,0 +1,29 @@
+# Device dumps and extracted APK analysis
+.device-analysis/
+
+# Build outputs
+build/
+dist/
+*.apk
+*.apks
+*.aab
+*.dex
+*.class
+
+# Signing material
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Local SDK and IDE state
+local.properties
+.gradle/
+.idea/
+*.iml
+
+# Logs and local diagnostics
+*.log
+*.trace

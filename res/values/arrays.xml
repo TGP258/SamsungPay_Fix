@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="xposed_scope">
+        <item>com.samsung.android.spay</item>
+        <item>com.samsung.android.spayfw</item>
+    </string-array>
+</resources>
