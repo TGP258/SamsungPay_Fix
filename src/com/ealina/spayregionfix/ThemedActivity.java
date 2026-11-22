@@ -24,19 +24,21 @@ import android.widget.TextView;
  * consistent across the primary page and the secondary pages.
  */
 abstract class ThemedActivity extends Activity {
-    protected static final int COLOR_BG = Color.parseColor("#0A0A0C");
-    protected static final int COLOR_CARD = Color.parseColor("#141417");
-    protected static final int COLOR_CARD_STROKE = Color.parseColor("#232329");
-    protected static final int COLOR_INNER = Color.parseColor("#1C1C21");
-    protected static final int COLOR_INPUT = Color.parseColor("#1C1C21");
-    protected static final int COLOR_TEXT = Color.parseColor("#F4F4F5");
-    protected static final int COLOR_MUTED = Color.parseColor("#9D9DA7");
-    protected static final int COLOR_ACCENT = Color.parseColor("#A78BFA");
-    protected static final int COLOR_HERO_START = Color.parseColor("#4F46E5");
-    protected static final int COLOR_HERO_MID = Color.parseColor("#7C3AED");
-    protected static final int COLOR_HERO_END = Color.parseColor("#C026D3");
-    protected static final int COLOR_OK = Color.parseColor("#34D399");
-    protected static final int COLOR_BAD = Color.parseColor("#F87171");
+    /** Palette fields, filled by {@link #applyTheme()} per system dark mode. */
+    protected int COLOR_BG;
+    protected int COLOR_CARD;
+    protected int COLOR_CARD_STROKE;
+    protected int COLOR_INNER;
+    protected int COLOR_INPUT;
+    protected int COLOR_TEXT;
+    protected int COLOR_MUTED;
+    protected int COLOR_ACCENT;
+    protected int COLOR_HERO_START;
+    protected int COLOR_HERO_MID;
+    protected int COLOR_HERO_END;
+    protected int COLOR_OK;
+    protected int COLOR_BAD;
+    protected boolean darkTheme;
 
     protected SharedPreferences preferences;
 
@@ -44,7 +46,44 @@ abstract class ThemedActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         preferences = getSharedPreferences(ModuleSettings.PREFERENCES_NAME, MODE_PRIVATE);
+        applyTheme();
         seedRecommendedDefaults();
+    }
+
+    /** Fills the palette from the system dark/light setting. */
+    private void applyTheme() {
+        int nightMode = getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+        darkTheme = nightMode == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        if (darkTheme) {
+            COLOR_BG = Color.parseColor("#0A0A0C");
+            COLOR_CARD = Color.parseColor("#141417");
+            COLOR_CARD_STROKE = Color.parseColor("#232329");
+            COLOR_INNER = Color.parseColor("#1C1C21");
+            COLOR_INPUT = Color.parseColor("#1C1C21");
+            COLOR_TEXT = Color.parseColor("#F4F4F5");
+            COLOR_MUTED = Color.parseColor("#9D9DA7");
+            COLOR_ACCENT = Color.parseColor("#A78BFA");
+            COLOR_HERO_START = Color.parseColor("#4F46E5");
+            COLOR_HERO_MID = Color.parseColor("#7C3AED");
+            COLOR_HERO_END = Color.parseColor("#C026D3");
+            COLOR_OK = Color.parseColor("#34D399");
+            COLOR_BAD = Color.parseColor("#F87171");
+        } else {
+            COLOR_BG = Color.parseColor("#F4F4F7");
+            COLOR_CARD = Color.parseColor("#FFFFFF");
+            COLOR_CARD_STROKE = Color.parseColor("#E4E4E7");
+            COLOR_INNER = Color.parseColor("#F4F4F7");
+            COLOR_INPUT = Color.parseColor("#F4F4F7");
+            COLOR_TEXT = Color.parseColor("#18181B");
+            COLOR_MUTED = Color.parseColor("#71717A");
+            COLOR_ACCENT = Color.parseColor("#7C3AED");
+            COLOR_HERO_START = Color.parseColor("#6366F1");
+            COLOR_HERO_MID = Color.parseColor("#8B5CF6");
+            COLOR_HERO_END = Color.parseColor("#D946EF");
+            COLOR_OK = Color.parseColor("#16A34A");
+            COLOR_BAD = Color.parseColor("#DC2626");
+        }
     }
 
     /** Applies the proven-good configuration exactly once. */

@@ -162,27 +162,40 @@ public final class SettingsActivity extends ThemedActivity {
         Spinner spinner = new Spinner(this);
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(this,
                 android.R.layout.simple_spinner_item, labels) {
+            private TextView themed(View view, boolean dropdown) {
+                TextView text = (TextView) view;
+                text.setTextColor(COLOR_TEXT);
+                text.setTextSize(dropdown ? 15 : 16);
+                if (dropdown) {
+                    GradientDrawable bg = new GradientDrawable();
+                    bg.setColor(darkTheme ? COLOR_CARD : COLOR_CARD);
+                    bg.setCornerRadius(dp(10));
+                    text.setBackground(bg);
+                    text.setPadding(dp(14), dp(10), dp(14), dp(10));
+                }
+                return text;
+            }
+
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
-                TextView view = (TextView) super.getView(position, convertView, parent);
-                view.setTextColor(COLOR_TEXT);
-                view.setTextSize(16);
-                return view;
+                return themed(super.getView(position, convertView, parent), false);
             }
 
             @Override
             public View getDropDownView(int position, View convertView,
                     ViewGroup parent) {
-                TextView view = (TextView) super.getDropDownView(
-                        position, convertView, parent);
-                view.setTextColor(COLOR_TEXT);
-                view.setTextSize(15);
-                return view;
+                return themed(super.getDropDownView(position, convertView, parent),
+                        true);
             }
         };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(selectedIndex, false);
+        GradientDrawable popupBg = new GradientDrawable();
+        popupBg.setColor(COLOR_CARD);
+        popupBg.setCornerRadius(dp(14));
+        popupBg.setStroke(dp(1), COLOR_CARD_STROKE);
+        spinner.setPopupBackgroundDrawable(popupBg);
         card.addView(spinner, matchWidthWrapHeight());
 
         customModelInput = new EditText(this);
