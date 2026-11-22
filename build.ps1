@@ -67,7 +67,9 @@ if ($LASTEXITCODE -ne 0) { throw "javac failed" }
 
 $classFiles = Get-ChildItem -LiteralPath $classes -Recurse -File -Filter "*.class" |
         Select-Object -ExpandProperty FullName
-& (Join-Path $buildTools.FullName "d8.bat") --lib $androidJar --min-api 31 --output $dex $classFiles
+$d8Args = Join-Path $build "d8-args.txt"
+Set-Content -LiteralPath $d8Args -Value $classFiles -Encoding Ascii
+& (Join-Path $buildTools.FullName "d8.bat") --lib $androidJar --min-api 31 --output $dex "@$d8Args"
 if ($LASTEXITCODE -ne 0) { throw "d8 failed" }
 
 $compiledResources = Join-Path $build "compiled-resources.zip"
@@ -105,7 +107,7 @@ if (-not (Test-Path -LiteralPath $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
 
-$output = Join-Path $dist "SpayRegionFix-1.9.0.apk"
+$output = Join-Path $dist "SpayRegionFix-2.0.0.apk"
 
 & (Join-Path $buildTools.FullName "apksigner.bat") sign `
     --ks $keystore --ks-key-alias $alias `

@@ -58,6 +58,7 @@ public final class ModuleSettingsProvider extends ContentProvider {
     private Bundle readAllSettings() {
         SharedPreferences preferences = getContext().getSharedPreferences(
                 ModuleSettings.PREFERENCES_NAME, 0);
+        seedRecommendedDefaults(preferences);
         Bundle settings = new Bundle();
         for (String key : ModuleSettings.ALL_BOOLEAN_KEYS) {
             settings.putBoolean(key, preferences.getBoolean(key, false));
@@ -67,6 +68,19 @@ public final class ModuleSettingsProvider extends ContentProvider {
             settings.putString(key, value == null ? "" : value);
         }
         return settings;
+    }
+
+    /** Applies the proven-good configuration exactly once, on first read. */
+    private void seedRecommendedDefaults(SharedPreferences preferences) {
+        if (preferences.getBoolean(ModuleSettings.SEEDED_FLAG, false)) {
+            return;
+        }
+        SharedPreferences.Editor editor = preferences.edit();
+        for (String key : ModuleSettings.DEFAULT_TRUE_KEYS) {
+            editor.putBoolean(key, true);
+        }
+        editor.putBoolean(ModuleSettings.SEEDED_FLAG, true);
+        editor.apply();
     }
 
     private Bundle booleanResult(String resultKey, String preferenceKey) {

@@ -96,8 +96,6 @@ public final class ModuleSettings {
             KEY_PROBE_DOORKEY,
             KEY_PROBE_ESE,
             KEY_FAKE_ESE_OPEN,
-            KEY_PRODUCT_CODE,
-            KEY_BUILD_MODEL,
             KEY_FAKE_SKMS_IDENTITY,
             KEY_FAKE_SE_AGENT,
     };
@@ -107,7 +105,23 @@ public final class ModuleSettings {
             KEY_RTSM_IMEI,
             KEY_RTSM_INSTANCE_ID,
             KEY_RTSM_AMSD_TYPE,
+            KEY_PRODUCT_CODE,
+            KEY_BUILD_MODEL,
     };
+
+    /**
+     * Configuration proven to produce successful card downloads (Qingdao
+     * Qingdaotong / Beijing Yikatong on 2026-11-22), applied on first run so a
+     * fresh install works without touching the settings UI.
+     */
+    public static final String[] DEFAULT_TRUE_KEYS = {
+            KEY_FAKE_TRANSIT_SUPPORTED,
+            KEY_FAKE_TRANSFER_ELIGIBILITY,
+            KEY_FAKE_RTSM_MODEL,
+            KEY_FAKE_DOORKEY,
+            KEY_FAKE_ESE,
+    };
+    public static final String SEEDED_FLAG = "seeded_defaults_v3";
 
     private ModuleSettings() {
     }

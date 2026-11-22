@@ -11,19 +11,22 @@
     <application
         android:allowBackup="false"
         android:hasCode="true"
-        android:label="Spay CN Region Fix"
+        android:label="SamsungPayFix"
         android:supportsRtl="true">
 
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
-            android:label="Spay CN Region Fix"
+            android:label="SamsungPayFix"
             android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".ReportActivity" android:exported="false" />
+        <activity android:name=".DeveloperActivity" android:exported="false" />
+        
 
         <provider
             android:name=".ModuleSettingsProvider"

@@ -710,12 +710,13 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                         String key = (String) param.args[0];
                         Settings settings = getSettings();
                         String replacement = REGION_PROPERTY_OVERRIDES.get(key);
-                        if (replacement == null && settings.fakeRtsmModel) {
-                            replacement = MODEL_PROPERTY_OVERRIDES.get(key);
+                        if (replacement == null && settings.fakeRtsmModel
+                                && MODEL_PROPERTY_OVERRIDES.containsKey(key)) {
+                            replacement = effectiveModel(settings);
                         }
                         if (replacement == null && settings.fakeRtsmModel
                                 && PROPERTY_PRODUCT_CODE.equals(key)) {
-                            replacement = settings.productCode;
+                            replacement = effectiveProductCode(settings);
                         }
                         if (replacement != null) {
                             param.setResult(replacement);
@@ -1632,12 +1633,13 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                         String lowerKey = key.toLowerCase();
                         if (lowerKey.contains("model") && value.startsWith("SM-")
                                 && getSettings().fakeRtsmModel) {
-                            if (!TARGET_MODEL.equals(value)) {
-                                param.args[1] = TARGET_MODEL;
+                            String model = effectiveModel(getSettings());
+                            if (!model.equals(value)) {
+                                param.args[1] = model;
                                 if (cifModelLogCount < 20) {
                                     cifModelLogCount++;
                                     log("CIF model(" + bodyClass.getSimpleName() + ") "
-                                            + key + ": " + value + " -> " + TARGET_MODEL);
+                                            + key + ": " + value + " -> " + model);
                                 }
                             }
                             return;
@@ -1909,11 +1911,12 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     }
 
                     try {
-                        if (!TARGET_MODEL.equals(headers.get(HEADER_MODEL))) {
-                            headers.put(HEADER_MODEL, TARGET_MODEL);
+                        String model = effectiveModel(getSettings());
+                        if (!model.equals(headers.get(HEADER_MODEL))) {
+                            headers.put(HEADER_MODEL, model);
                             if (!rtsmHeaderOverrideAnnounced) {
                                 rtsmHeaderOverrideAnnounced = true;
-                                log("RTSM header " + HEADER_MODEL + " -> " + TARGET_MODEL);
+                                log("RTSM header " + HEADER_MODEL + " -> " + model);
                             }
                         }
                         applyHeaderOverride(headers, HEADER_CPLC, settings.rtsmCplc);
@@ -2828,10 +2831,12 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
             probeEse = bundle.getBoolean(ModuleSettings.KEY_PROBE_ESE, false);
             fakeEseOpen = bundle.getBoolean(ModuleSettings.KEY_FAKE_ESE_OPEN, false);
             String code = bundle.getString(ModuleSettings.KEY_PRODUCT_CODE);
-            productCode = (code == null || code.length() == 0)
-                    ? DEFAULT_PRODUCT_CODE : code;
             String bm = bundle.getString(ModuleSettings.KEY_BUILD_MODEL);
             buildModel = (bm == null) ? "" : bm;
+            productCode = (code == null || code.length() == 0)
+                    ? (buildModel.length() == 0
+                            ? DEFAULT_PRODUCT_CODE : buildModel + "ZKDCHC")
+                    : code;
             fakeSkmsIdentity = bundle.getBoolean(ModuleSettings.KEY_FAKE_SKMS_IDENTITY, false);
             fakeSeAgent = bundle.getBoolean(ModuleSettings.KEY_FAKE_SE_AGENT, false);
             rtsmCplc = trim(bundle.getString(ModuleSettings.KEY_RTSM_CPLC));
@@ -2847,5 +2852,21 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
         private static String trim(String value) {
             return value == null ? "" : value.trim();
         }
+    }
+
+    /** The model to present: user-configured, falling back to SM-S9110. */
+    private static String effectiveModel(Settings settings) {
+        if (settings.buildModel != null && settings.buildModel.length() > 0) {
+            return settings.buildModel;
+        }
+        return TARGET_MODEL;
+    }
+
+    /** Product code follows the spoofed model unless overridden explicitly. */
+    private static String effectiveProductCode(Settings settings) {
+        if (settings.productCode != null && settings.productCode.length() > 0) {
+            return settings.productCode;
+        }
+        return effectiveModel(settings) + "ZKDCHC";
     }
 }
