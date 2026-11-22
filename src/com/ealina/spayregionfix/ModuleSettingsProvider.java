@@ -13,6 +13,7 @@ import android.os.Process;
 public final class ModuleSettingsProvider extends ContentProvider {
     private static final String SPAY_PACKAGE = "com.samsung.android.spay";
     private static final String SPAYFW_PACKAGE = "com.samsung.android.spayfw";
+    private static final String GEAR_PACKAGE = "com.samsung.android.samsungpay.gear";
 
     @Override
     public boolean onCreate() {
@@ -22,6 +23,13 @@ public final class ModuleSettingsProvider extends ContentProvider {
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
         enforceTrustedCaller();
+
+        if (ModuleSettings.METHOD_GET_SETTINGS.equals(method)) {
+            Bundle settings = readAllSettings();
+            Bundle result = new Bundle();
+            result.putBundle(ModuleSettings.RESULT_SETTINGS, settings);
+            return result;
+        }
         if (ModuleSettings.METHOD_GET_FAKE_TRANSIT_SUPPORTED.equals(method)) {
             return booleanResult(
                     ModuleSettings.RESULT_FAKE_TRANSIT_SUPPORTED,
@@ -32,8 +40,32 @@ public final class ModuleSettingsProvider extends ContentProvider {
                     ModuleSettings.RESULT_FAKE_TRANSFER_ELIGIBILITY,
                     ModuleSettings.KEY_FAKE_TRANSFER_ELIGIBILITY);
         }
+        if (ModuleSettings.METHOD_GET_FAKE_TRANSIT_DEVICE_IDENTITY.equals(method)) {
+            return booleanResult(
+                    ModuleSettings.RESULT_FAKE_TRANSIT_DEVICE_IDENTITY,
+                    ModuleSettings.KEY_FAKE_RTSM_MODEL);
+        }
+        if (ModuleSettings.METHOD_GET_FAKE_ESE.equals(method)) {
+            return booleanResult(
+                    ModuleSettings.RESULT_FAKE_ESE,
+                    ModuleSettings.KEY_FAKE_ESE);
+        }
 
         throw new IllegalArgumentException("Unsupported method: " + method);
+    }
+
+    private Bundle readAllSettings() {
+        SharedPreferences preferences = getContext().getSharedPreferences(
+                ModuleSettings.PREFERENCES_NAME, 0);
+        Bundle settings = new Bundle();
+        for (String key : ModuleSettings.ALL_BOOLEAN_KEYS) {
+            settings.putBoolean(key, preferences.getBoolean(key, false));
+        }
+        for (String key : ModuleSettings.ALL_STRING_KEYS) {
+            String value = preferences.getString(key, "");
+            settings.putString(key, value == null ? "" : value);
+        }
+        return settings;
     }
 
     private Bundle booleanResult(String resultKey, String preferenceKey) {
@@ -54,6 +86,9 @@ public final class ModuleSettingsProvider extends ContentProvider {
         if (packages != null) {
             for (String packageName : packages) {
                 if (SPAY_PACKAGE.equals(packageName) || SPAYFW_PACKAGE.equals(packageName)) {
+                    return;
+                }
+                if (GEAR_PACKAGE.equals(packageName)) {
                     return;
                 }
             }

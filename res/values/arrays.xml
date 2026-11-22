@@ -3,5 +3,6 @@
     <string-array name="xposed_scope">
         <item>com.samsung.android.spay</item>
         <item>com.samsung.android.spayfw</item>
+        <item>com.samsung.android.samsungpay.gear</item>
     </string-array>
 </resources>

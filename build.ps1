@@ -9,15 +9,10 @@ $build = Join-Path $root "build"
 $dist = Join-Path $root "dist"
 $signing = Join-Path $root ".signing"
 
-if (-not (Test-Path -LiteralPath $build)) {
-    New-Item -ItemType Directory -Path $build | Out-Null
+if (Test-Path -LiteralPath $build) {
+    [System.IO.Directory]::Delete($build, $true)
 }
-$resolvedRoot = [System.IO.Path]::GetFullPath($root)
-$resolvedBuild = [System.IO.Path]::GetFullPath($build)
-if (-not $resolvedBuild.StartsWith($resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-    throw "Refusing to clean a build directory outside the module workspace: $resolvedBuild"
-}
-Get-ChildItem -LiteralPath $build -Force | Remove-Item -Recurse -Force
+New-Item -ItemType Directory -Path $build | Out-Null
 if (-not (Test-Path -LiteralPath $dist)) {
     New-Item -ItemType Directory -Path $dist | Out-Null
 }
@@ -110,7 +105,8 @@ if (-not (Test-Path -LiteralPath $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
 
-$output = Join-Path $dist "SpayRegionFix-1.2.0.apk"
+$output = Join-Path $dist "SpayRegionFix-1.9.0.apk"
+
 & (Join-Path $buildTools.FullName "apksigner.bat") sign `
     --ks $keystore --ks-key-alias $alias `
     --ks-pass pass:android --key-pass pass:android `
