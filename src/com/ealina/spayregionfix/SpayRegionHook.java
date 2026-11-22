@@ -193,6 +193,9 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
     private static volatile int cifModelLogCount;
     private static volatile int okhttpLogCount;
     private static volatile boolean seAgentFilterAnnounced;
+    private static final Set<Class<?>> HOOKED_SKMS_HTTP_CLASSES =
+            Collections.synchronizedSet(new HashSet<Class<?>>());
+    private static volatile int skmsHttpLogCount;
     private static volatile boolean seAgentSecurityAnnounced;
     private static volatile boolean eseOpenAnnounced;
     private static volatile int eseApduCount;
@@ -282,6 +285,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
              */
             installEarlyBuildModelHook(loadPackageParam.classLoader, false);
             hookSemService(loadPackageParam.classLoader);
+            tryHookSkmsHttpProbe(loadPackageParam.classLoader);
             return;
         }
 
@@ -316,6 +320,61 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
             tryHookCommonRequester(loadPackageParam.classLoader);
             tryHookApiRequesterSh(loadPackageParam.classLoader);
             tryHookNetworkHelper(loadPackageParam.classLoader);
+        }
+    }
+
+    /**
+     * Logs the SKMS agent's HTTP layer (class h0.a) so the raw backend request
+     * and response for the encryptedAllowList flow become visible. The agent
+     * itself only logs "No value for encryptedAllowList", which hides whether
+     * the backend answered with an error code or an empty payload.
+     */
+    private static void tryHookSkmsHttpProbe(ClassLoader classLoader) {
+        try {
+            Class<?> httpClass = XposedHelpers.findClassIfExists("h0.a", classLoader);
+            if (httpClass == null) {
+                log("SKMS http class h0.a not found");
+                return;
+            }
+            if (!HOOKED_SKMS_HTTP_CLASSES.add(httpClass)) {
+                return;
+            }
+            int installed = 0;
+            for (Method method : httpClass.getDeclaredMethods()) {
+                boolean interesting = method.getReturnType() == String.class;
+                for (Class<?> type : method.getParameterTypes()) {
+                    if (type == String.class || type.getName().endsWith("SKMSData")) {
+                        interesting = true;
+                        break;
+                    }
+                }
+                if (!interesting || method.isSynthetic()) {
+                    continue;
+                }
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (!getSettings().probeHttp || skmsHttpLogCount >= 40) {
+                            return;
+                        }
+                        skmsHttpLogCount++;
+                        StringBuilder args = new StringBuilder();
+                        for (Object arg : param.args) {
+                            if (arg instanceof String || arg instanceof Integer) {
+                                args.append(String.valueOf(arg)).append(' ');
+                            }
+                        }
+                        log("skms-http " + method.getName() + "("
+                                + abbreviate(args.toString().trim(), 160) + ") -> "
+                                + abbreviate(String.valueOf(param.getResult()), 420));
+                    }
+                });
+                installed++;
+            }
+            log("SKMS http probe installed on " + installed + " methods");
+        } catch (Throwable throwable) {
+            log("SKMS http probe failed: " + throwable);
         }
     }
 
@@ -539,18 +598,29 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static void spoofBuildModel() {
+    /**
+     * Applies the Build.MODEL override. Safe to call repeatedly: a no-op unless
+     * the gate switch is on and the override has not landed yet. The retry
+     * points exist because the module settings provider may not be reachable
+     * at callApplicationOnCreate time (observed in the SKMS :remote process),
+     * which used to leave the whole process un-spoofed for its lifetime.
+     */
+    private static void spoofBuildModel(String gate) {
         if (buildModelSpoofed) {
             return;
         }
-        String model = getSettings().buildModel;
-        if (model == null || model.length() == 0) {
-            model = TARGET_MODEL;
+        Settings settings = getSettings();
+        boolean allowed = "skms".equals(gate)
+                ? settings.fakeSkmsIdentity : settings.fakeRtsmModel;
+        if (!allowed) {
+            return;
         }
-        buildModelSpoofed = true;
+        String model = (settings.buildModel == null || settings.buildModel.length() == 0)
+                ? TARGET_MODEL : settings.buildModel;
         try {
             XposedHelpers.setStaticObjectField(Build.class, "MODEL", model);
-            log("Build.MODEL -> " + model);
+            buildModelSpoofed = true;
+            log("Build.MODEL -> " + model + " (gate=" + gate + ")");
         } catch (Throwable throwable) {
             log("Build.MODEL override failed: " + throwable);
         }
@@ -575,13 +645,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     if (param.args.length > 0 && param.args[0] instanceof Context) {
                         fallbackContext = (Context) param.args[0];
                     }
-                    Settings settings = getSettings();
-                    boolean allowed = requireTransitGate
-                            ? settings.fakeRtsmModel : settings.fakeSkmsIdentity;
-                    if (!allowed) {
-                        return;
-                    }
-                    spoofBuildModel();
+                    spoofBuildModel(requireTransitGate ? "wallet" : "skms");
                 }
             });
             log("early Build.MODEL hook installed");
@@ -800,7 +864,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                         if (!getSettings().fakeRtsmModel) {
                             return;
                         }
-                        spoofBuildModel();
+                        spoofBuildModel("wallet");
 
                         String originalModel = (String) param.args[1];
                         if (TARGET_MODEL.equals(originalModel)) {
@@ -1583,7 +1647,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                 XposedBridge.hookMethod(method, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (!getSettings().probeHttp || volleyLogCount >= 8) {
+                        if (!getSettings().probeHttp || volleyLogCount >= 40) {
                             return;
                         }
                         try {
@@ -2444,6 +2508,12 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     XposedBridge.hookMethod(method, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
+                            /*
+                             * Retry point: if the early spoof was skipped because
+                             * settings were not reachable at process start, every
+                             * real SE operation gets one more chance to apply it.
+                             */
+                            spoofBuildModel("skms");
                             if (!getSettings().fakeEseOpen) {
                                 return;
                             }

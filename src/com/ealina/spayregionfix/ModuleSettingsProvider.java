@@ -14,6 +14,7 @@ public final class ModuleSettingsProvider extends ContentProvider {
     private static final String SPAY_PACKAGE = "com.samsung.android.spay";
     private static final String SPAYFW_PACKAGE = "com.samsung.android.spayfw";
     private static final String GEAR_PACKAGE = "com.samsung.android.samsungpay.gear";
+    private static final String SKMS_PACKAGE = "com.skms.android.agent";
 
     @Override
     public boolean onCreate() {
@@ -88,10 +89,20 @@ public final class ModuleSettingsProvider extends ContentProvider {
                 if (SPAY_PACKAGE.equals(packageName) || SPAYFW_PACKAGE.equals(packageName)) {
                     return;
                 }
-                if (GEAR_PACKAGE.equals(packageName)) {
+                if (GEAR_PACKAGE.equals(packageName) || SKMS_PACKAGE.equals(packageName)) {
                     return;
                 }
             }
+        }
+        /*
+         * The SKMS agent runs under the system uid (android.uid.system), where
+         * getPackagesForUid() does not necessarily report its own package name.
+         * Without this branch its settings query is denied and the SKMS identity
+         * spoof silently reads as off - the exact failure observed as recurring
+         * encryptedAllowList / 90202009 errors.
+         */
+        if (callingUid == Process.SYSTEM_UID) {
+            return;
         }
         throw new SecurityException("Settings query denied for uid " + callingUid);
     }

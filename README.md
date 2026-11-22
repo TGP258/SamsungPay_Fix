@@ -878,6 +878,73 @@ SE 密钥材料，而不是设备型号记录。
 结论不变但更精确：客户端身份伪装已 100% 一致，剩余失败点在服务端-SE 密钥层，
 客户端无可改之处。交通卡的完整打通需要国行 SE（或三星侧为该 eSE 补录密钥）。
 
+## 2.16 修复收尾：Provider 权限、钱包重注册实验、三墙合一（2026-11-22 晚）
+
+### 修复 1：Provider 拒绝 SKMS 查询（此前 90202009 "时好时坏"的真相）
+
+`ModuleSettingsProvider.enforceTrustedCaller()` 只放行 spay/spayfw/gear，
+**SKMS 进程（system uid）查询设置被 SecurityException 拒绝** → `fakeSkmsIdentity`
+在 SKMS 进程里永远读到 false。之前 18:05 的"成功"是 SKMS 后端恰好没走白名单校验
+的侥幸。修复：放行 `com.skms.android.agent` 包名与 `Process.SYSTEM_UID`。
+同时把 `spoofBuildModel()` 改成带 gate 的可重试版本（SKMS 进程每次
+`SemService.open()` 前重试），避免 provider 未就绪时整个进程不被伪装。
+
+### 修复 2：SKMS HTTP 探针（新开关复用 probe_http）
+
+hook `h0.a`（SKMS agent 的 HTTP 层），抓到上海通 90202009 的真身：
+
+```
+STARTATTESTATION    → resultCode 00000001 ✓（第一步成功）
+CONTINUEATTESTATION → resultCode 90202009 ✗（服务端拒绝认证第二步，重试 5 次全败）
+```
+
+即 SKMS 后端在设备认证（attestation）第二步拒绝这块 eSE，`encryptedAllowList`
+缺失只是错误响应的连带表现。
+
+### 钱包重注册实验（用户确认后执行）
+
+`pm clear com.samsung.android.spay`（不动 SKMS/spayfw）→ 重新激活：
+- **琴岛通自动找回**（余额 ¥2.60 完好，成为默认卡）✓ —— eSE 卡不随钱包数据清除；
+- 全新注册走 `users/signup`，身份全通道 SM-S9110；
+- **`x-smps-did` 不变**（`AHHWP13k...`）——did 由硬件派生，服务端按 did/SE 记的
+  状态不随重置消失。
+
+### 智能门卡失败根因
+
+流程：识别卡 ✓ → `getvcstatus` ✓ → `createvc` ✓ → **写卡请求被服务端拒绝：
+`PMT3N7116 [-][Remote server] Mobile-NFC service is not activated 460 01`**。
+重注册后依旧 —— PMT 后端按 did（硬件派生）记录 NFC 服务激活状态，而激活
+（spayfw 的 CNVR enrollment：getnewservercertification → sendclientcertification）
+从未成功运行。属服务端设备开通层。
+
+### 三墙合一（fake_ese 开启后对照确认）
+
+打开"伪造 eSE 结果码"后流程穿过 SKMS 层，上海通与泉城通**汇合到同一堵墙**：
+
+```
+createAMSD ✓（结果被伪造）→ putKeyARACIns → SPTSM3N2005
+"[R-SDK] session generate failed"，commands:[]、existsRecord:false
+```
+
+| 卡种 | TSM 体系 | 失败层 |
+| --- | --- | --- |
+| 琴岛通（青岛） | Snowball | **无**（完全可用） |
+| 泉城通（济南） | Kewei → SPTSM | putKeyARACIns session generate |
+| 上海通 | Fudan → SPTSM | 同上（SKMS attestation 之外的第二层） |
+| 智能门卡 | PMT | Mobile-NFC 服务未激活 |
+
+三个失败点同源：**三星中国后端没有这块埃及市场 eSE 的密钥材料/开通记录**
+（SPTSM 会话密钥、PMT 服务激活、SKMS attestation 注册）。客户端穷举完毕。
+
+### 其它
+
+- 卡面加载失败：用户手机 Clash 的 `DomainKeyword(amazon)` 把
+  `*.s3.cn-north-1.amazonaws.com.cn`（亚马逊中国区 S3）分流到海外节点所致，
+  加 `DOMAIN-SUFFIX,s3.cn-north-1.amazonaws.com.cn,DIRECT` 即可修复（与模块无关）。
+- 当前推荐开关：`fake_transit_device_identity` ON、`fake_ese` ON（穿过 SKMS 层）、
+  `fake_skms_identity` OFF（attestation 一致性优先）、探针按需。
+- Volley 探针上限 8 → 40。
+
 ## 解决状态总结
 
 ### 2026-11-22 实测结果
