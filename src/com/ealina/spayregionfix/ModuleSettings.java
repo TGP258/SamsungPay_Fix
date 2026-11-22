@@ -62,6 +62,7 @@ public final class ModuleSettings {
      * removed. The next download then runs createSSD against a clean state.
      */
     public static final String KEY_DELETE_SSD = "delete_ssd_after_failure";
+    public static final String KEY_PURGE_FAILED_CARDS = "purge_failed_cards";
 
     public static final String AUTHORITY = "com.ealina.spayregionfix.settings";
     public static final Uri CONTENT_URI = Uri.parse("content://" + AUTHORITY);
@@ -82,6 +83,7 @@ public final class ModuleSettings {
     public static final String RESULT_FAKE_TRANSIT_DEVICE_IDENTITY =
             "fake_transit_device_identity";
     public static final String METHOD_GET_FAKE_ESE = "get_fake_ese";
+    public static final String METHOD_SET_SWITCH = "set_switch";
     public static final String RESULT_FAKE_ESE = "fake_ese";
 
     public static final String[] ALL_BOOLEAN_KEYS = {
@@ -92,6 +94,7 @@ public final class ModuleSettings {
             KEY_VERBOSE_RTSM,
             KEY_PROBE_HTTP,
             KEY_DELETE_SSD,
+            KEY_PURGE_FAILED_CARDS,
             KEY_FAKE_DOORKEY,
             KEY_PROBE_DOORKEY,
             KEY_PROBE_ESE,

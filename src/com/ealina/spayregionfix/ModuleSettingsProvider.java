@@ -51,6 +51,9 @@ public final class ModuleSettingsProvider extends ContentProvider {
                     ModuleSettings.RESULT_FAKE_ESE,
                     ModuleSettings.KEY_FAKE_ESE);
         }
+        if (ModuleSettings.METHOD_SET_SWITCH.equals(method)) {
+            return setSwitch(method, arg, extras);
+        }
 
         throw new IllegalArgumentException("Unsupported method: " + method);
     }
@@ -68,6 +71,32 @@ public final class ModuleSettingsProvider extends ContentProvider {
             settings.putString(key, value == null ? "" : value);
         }
         return settings;
+    }
+
+    /**
+     * adb convenience: content call --method set_switch --arg <key>
+     * --extra value:b:<bool>. Only accepts known boolean keys.
+     */
+    private Bundle setSwitch(String method, String key, Bundle extras) {
+        boolean known = false;
+        for (String candidate : ModuleSettings.ALL_BOOLEAN_KEYS) {
+            if (candidate.equals(key)) {
+                known = true;
+                break;
+            }
+        }
+        if (!known) {
+            throw new IllegalArgumentException("Unknown boolean key: " + key);
+        }
+        boolean value = extras != null && extras.getBoolean("value");
+        SharedPreferences preferences = getContext().getSharedPreferences(
+                ModuleSettings.PREFERENCES_NAME, 0);
+        seedRecommendedDefaults(preferences);
+        preferences.edit().putBoolean(key, value).apply();
+        Bundle result = new Bundle();
+        result.putBoolean("ok", true);
+        result.putBoolean("value", value);
+        return result;
     }
 
     /** Applies the proven-good configuration exactly once, on first read. */
@@ -115,7 +144,7 @@ public final class ModuleSettingsProvider extends ContentProvider {
          * spoof silently reads as off - the exact failure observed as recurring
          * encryptedAllowList / 90202009 errors.
          */
-        if (callingUid == Process.SYSTEM_UID) {
+        if (callingUid == Process.SYSTEM_UID || callingUid == Process.SHELL_UID) {
             return;
         }
         throw new SecurityException("Settings query denied for uid " + callingUid);

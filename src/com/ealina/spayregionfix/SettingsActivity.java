@@ -313,6 +313,11 @@ public final class SettingsActivity extends ThemedActivity {
         addSwitchRow(list, "穿越 eSE 会话检查",
                 "90202009 改写为成功，流程穿过 SKMS 层",
                 ModuleSettings.KEY_FAKE_ESE, true);
+        addSwitchRow(list, "清除不可下载卡片",
+                "开启后重试一次失败的卡：下载失败时自动执行 deleteAMSD，"
+                        + "清掉 eSE 与 TSM 服务端的残留记录。清理完成后建议关闭。"
+                        + "钱包条目可能仍需服务端同步后才消失。",
+                ModuleSettings.KEY_PURGE_FAILED_CARDS, false);
         card.addView(list, matchWidthWrapHeight());
 
         LinearLayout.LayoutParams resetParams = matchWidthWrapHeight();

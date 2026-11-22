@@ -148,6 +148,22 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
      */
     private static final String RTSM_STEP_DELETE_AMSD = "deleteAMSD";
     private static final long DELETE_SSD_DELAY_MS = 3000L;
+    private static final Set<String> PURGED_INSTANCE_KEYS =
+            Collections.synchronizedSet(new HashSet<String>());
+    private static final String TRANSIT_API_REQUESTER =
+            "com.samsung.android.spay.vas.transportcard.utils.network.ApiRequester";
+    private static final String TRANSIT_ORDER_URL_FRAGMENT = "getunfinishedorder";
+    private static final Set<String> CANCELLED_ORDER_NOS =
+            Collections.synchronizedSet(new HashSet<String>());
+    private static final java.util.concurrent.BlockingQueue<String[]> PENDING_CANCEL_ORDERS =
+            new java.util.concurrent.LinkedBlockingQueue<String[]>();
+    private static volatile Object transitApiRequesterRef;
+    private static volatile Object commonRequesterRef;
+    private static volatile String lastUnfinishedQueryTsmId = "";
+    private static final int TRANSIT_CANCEL_ORDER_API_CODE = 4021;
+    private static final String TRANSIT_CANCEL_ORDER_PATH =
+            "payment/v1.0/pmt/transit/cancelorder";
+    private static volatile boolean cancelWorkerStarted;
 
     private static final Map<String, String> REGION_PROPERTY_OVERRIDES;
     private static final Map<String, String> MODEL_PROPERTY_OVERRIDES;
@@ -187,6 +203,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
     private static volatile boolean amsdTypeAnnounced;
     private static volatile boolean httpProbeAnnounced;
     private static volatile boolean deleteSsdTriggered;
+    private static volatile boolean purgeFailedCards;
     private static volatile boolean doorkeyOverrideAnnounced;
     private static volatile boolean doorkeyDecisionLogged;
     private static volatile boolean doorkeyFlagLogged;
@@ -854,6 +871,8 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     hookRequesterHandler(loadedClass);
                 } else if (CUP_REAL_NAME_CHECK.equals(name)) {
                     hookAllLogged(loadedClass);
+                } else if (TRANSIT_API_REQUESTER.equals(name)) {
+                    hookTransitApiRequester(loadedClass);
                 } else if (CUP_TSM_HANDLER.equals(name)) {
                     hookAllLogged(loadedClass);
                 } else if (CIF_REQUEST.equals(name)) {
@@ -1086,6 +1105,14 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                                     param.args[4], param.args[5], param.args[6],
                             };
                         }
+                        if (purgeFailedCards
+                                && String.valueOf(param.args[2]).contains("createAMSD")) {
+                            capturedPurgeManager = param.thisObject;
+                            capturedPurgeArgs = new Object[]{
+                                    param.args[0], param.args[1], param.args[3],
+                                    param.args[4], param.args[5], param.args[6],
+                            };
+                        }
 
                         String override = settings.rtsmAmsdType;
                         if (override == null || override.length() == 0) {
@@ -1104,6 +1131,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
+                        maybePurgeFailedCard(param.getResult());
                         if (!getSettings().deleteSsd || deleteSsdTriggered) {
                             return;
                         }
@@ -1133,6 +1161,225 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
             HOOKED_RTSM_BASE_CLASSES.remove(baseClass);
             log("RTSM startScript hook failed: " + throwable);
         }
+    }
+
+    /**
+     * 清除不可下载卡片：when the purge switch is on, every FAILED download
+     * attempt (createAMSD script, non-zero result code) is followed by the
+     * SDK's own deleteAMSD for the same instance, deduplicated per instance id
+     * per process. This cleans the eSE and the TSM server-side SSD left behind
+     * by cards that can never finish downloading on this device.
+     */
+    private static volatile Object capturedPurgeManager;
+    private static volatile Object[] capturedPurgeArgs;
+
+    private static void maybePurgeFailedCard(Object result) {
+        if (!purgeFailedCards || capturedPurgeArgs == null) {
+            return;
+        }
+        String described = describeResult(result);
+        if (described.startsWith("code=0 ")) {
+            return; // download still progressing / succeeded - keep the card
+        }
+        final Object manager = capturedPurgeManager;
+        final Object[] captured = capturedPurgeArgs;
+        capturedPurgeArgs = null;
+        String dedupKey = String.valueOf(captured[0]);
+        if (!PURGED_INSTANCE_KEYS.add(dedupKey)) {
+            return;
+        }
+        log("purge: failed download for " + dedupKey
+                + " (" + abbreviate(described, 120) + "), scheduling deleteAMSD");
+        scheduleDeleteAmsd(manager, captured);
+    }
+
+    /** Recursively pulls {order_no, tsm_id, instance_id} triples out of the
+     * getunfinishedorder response and queues them for cancellation. */
+    private static void collectUnfinishedOrders(String body) {
+        try {
+            log("unfinished-order raw " + abbreviate(body, 1500));
+            org.json.JSONObject json;
+            try {
+                json = new org.json.JSONObject(body);
+            } catch (org.json.JSONException arrayRoot) {
+                json = new org.json.JSONObject();
+                json.put("root", new org.json.JSONArray(body));
+            }
+            collectOrdersFrom(json);
+            if (!cancelWorkerStarted) {
+                cancelWorkerStarted = true;
+                startCancelWorker();
+            }
+        } catch (Throwable throwable) {
+            log("unfinished-order parse failed: " + throwable);
+        }
+    }
+
+    private static void collectOrdersFrom(Object node) {
+        if (node instanceof org.json.JSONObject) {
+            org.json.JSONObject object = (org.json.JSONObject) node;
+            if (object.has("order_no")) {
+                String orderNo = object.optString("order_no", "");
+                String tsmId = object.optString("tsm_id", "");
+                if (tsmId.length() == 0) {
+                    tsmId = object.optString("tsmId", "");
+                }
+                if (tsmId.length() == 0) {
+                    tsmId = object.optString("tid", "");
+                }
+                if (tsmId.length() == 0) {
+                    tsmId = lastUnfinishedQueryTsmId;
+                }
+                String instanceId = object.optString("instance_id", "");
+                if (orderNo.length() > 0
+                        && CANCELLED_ORDER_NOS.add(orderNo)) {
+                    log("purge: queueing cancelorder order_no=" + orderNo
+                            + " tsm_id=" + tsmId + " instance_id=" + instanceId);
+                    PENDING_CANCEL_ORDERS.add(new String[]{orderNo, tsmId, instanceId});
+                }
+                return;
+            }
+            java.util.Iterator<String> keys = object.keys();
+            while (keys.hasNext()) {
+                collectOrdersFrom(object.opt(keys.next()));
+            }
+        } else if (node instanceof org.json.JSONArray) {
+            org.json.JSONArray array = (org.json.JSONArray) node;
+            for (int i = 0; i < array.length(); i++) {
+                collectOrdersFrom(array.opt(i));
+            }
+        }
+    }
+
+    /** Captures the live transit ApiRequester instance for reflective calls. */
+    private static void hookTransitApiRequester(Class<?> requesterClass) {
+        try {
+            int installed = 0;
+            for (Method method : requesterClass.getDeclaredMethods()) {
+                if (method.isSynthetic()) {
+                    continue;
+                }
+                try {
+                    method.getParameterTypes();
+                } catch (Throwable unresolvable) {
+                    continue;
+                }
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.thisObject != null) {
+                            transitApiRequesterRef = param.thisObject;
+                        }
+                    }
+                });
+                installed++;
+            }
+            log("transit ApiRequester capture installed (" + installed + " methods)");
+        } catch (Throwable throwable) {
+            log("transit ApiRequester capture failed: " + throwable);
+        }
+    }
+
+    /** Cancels queued unfinished orders through the wallet's own transit
+     * dispatch: wl1.x(CommonRequester, body, 4021, callback,
+     * "payment/v1.0/pmt/transit/cancelorder"). */
+    private static void startCancelWorker() {
+        Thread worker = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int waited = 0;
+                while (commonRequesterRef == null && waited < 30000) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    waited += 1000;
+                }
+                if (commonRequesterRef == null) {
+                    log("purge: no CommonRequester instance captured, cancel skipped");
+                    return;
+                }
+                final Object requester = commonRequesterRef;
+                ClassLoader loader = requester.getClass().getClassLoader();
+                Class<?> helperClass;
+                Class<?> callbackClass;
+                try {
+                    helperClass = loader.loadClass(NETWORK_HELPER);
+                    callbackClass = loader.loadClass(
+                            "com.samsung.android.spay.vas.transportcard"
+                                    + ".utils.network.ApiRequesterCallback");
+                } catch (Throwable throwable) {
+                    log("purge: dispatch classes not found: " + throwable);
+                    return;
+                }
+                Object proxy = java.lang.reflect.Proxy.newProxyInstance(loader,
+                        new Class<?>[]{callbackClass},
+                        new java.lang.reflect.InvocationHandler() {
+                            @Override
+                            public Object invoke(Object proxy, java.lang.reflect.Method
+                                    method, Object[] args) {
+                                log("purge cancelorder callback " + method.getName()
+                                        + " args=" + (args == null ? "null"
+                                        : java.util.Arrays.toString(args)));
+                                return null;
+                            }
+                        });
+                java.lang.reflect.Method dispatch = null;
+                for (java.lang.reflect.Method candidate : helperClass.getDeclaredMethods()) {
+                    if ("x".equals(candidate.getName())
+                            && candidate.getParameterTypes().length == 5) {
+                        dispatch = candidate;
+                        dispatch.setAccessible(true);
+                        break;
+                    }
+                }
+                if (dispatch == null) {
+                    log("purge: wl1.x dispatch not found");
+                    return;
+                }
+                while (true) {
+                    String[] order;
+                    try {
+                        order = PENDING_CANCEL_ORDERS.poll(
+                                5, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    if (order == null) {
+                        if (PENDING_CANCEL_ORDERS.isEmpty()) {
+                            log("purge: cancel queue drained");
+                            return;
+                        }
+                        continue;
+                    }
+                    try {
+                        // let any in-flight TSM session unwind before cancelling
+                        Thread.sleep(20000);
+                    } catch (InterruptedException ignored) {
+                        return;
+                    }
+                    try {
+                        org.json.JSONObject body = new org.json.JSONObject();
+                        body.put("instance_id", order[2]);
+                        body.put("tsm_id", order[1]);
+                        body.put("order_no", order[0]);
+                        log("purge: invoking cancelorder order_no=" + order[0]
+                                + " tsm_id=" + order[1] + " instance_id=" + order[2]);
+                        dispatch.invoke(null, requester, body,
+                                Integer.valueOf(TRANSIT_CANCEL_ORDER_API_CODE),
+                                proxy, TRANSIT_CANCEL_ORDER_PATH);
+                    } catch (Throwable throwable) {
+                        Throwable cause = throwable.getCause() == null
+                                ? throwable : throwable.getCause();
+                        log("purge: cancelorder invoke failed: " + cause);
+                    }
+                }
+            }
+        }, "SpayRegionFix-cancelOrder");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     /**
@@ -1431,13 +1678,24 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         instrumentCallback(param.args[3]);
+                        if (param.args[0] != null) {
+                            commonRequesterRef = param.args[0];
+                        }
+                        if (param.args.length > 4 && param.args[4] != null
+                                && String.valueOf(param.args[4])
+                                        .contains(TRANSIT_ORDER_URL_FRAGMENT)
+                                && param.args[1] instanceof org.json.JSONObject) {
+                            try {
+                                lastUnfinishedQueryTsmId =
+                                        ((org.json.JSONObject) param.args[1])
+                                                .optString("tsm_id", "");
+                            } catch (Throwable ignored) {
+                            }
+                        }
                         if (!getSettings().probeHttp) {
                             return;
                         }
                         int apiCode = ((Integer) param.args[2]).intValue();
-                        if (apiCode < 4500 || apiCode > 4600) {
-                            return;
-                        }
                         log("transit send api=" + apiCode
                                 + " path=" + param.args[4]
                                 + " body=" + abbreviate(String.valueOf(param.args[1]), 700));
@@ -1510,6 +1768,9 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                                 }
                             }
                             log(builder.toString());
+                            if (getSettings().purgeFailedCards && obj != null) {
+                                collectUnfinishedOrders(String.valueOf(obj));
+                            }
                         } catch (Throwable throwable) {
                             log("CIF msg dump failed: " + throwable);
                         }
@@ -1561,6 +1822,40 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                 Class<?>[] parameterTypes = method.getParameterTypes();
                 if (parameterTypes.length != 5) {
                     continue;
+                }
+                /*
+                 * deliverResponse is inherited from the volley request hierarchy,
+                 * so walk the superclasses to hook it - the parsed JSON of every
+                 * CIF response passes through it here.
+                 */
+                Class<?> responseClass = requestClass;
+                while (responseClass != null) {
+                    boolean hooked = false;
+                    for (Method candidate : responseClass.getDeclaredMethods()) {
+                        if ("deliverResponse".equals(candidate.getName())
+                                && candidate.getParameterTypes().length == 1) {
+                            candidate.setAccessible(true);
+                            XposedBridge.hookMethod(candidate, new XC_MethodHook() {
+                                @Override
+                                protected void beforeHookedMethod(MethodHookParam param) {
+                                    if (!getSettings().purgeFailedCards
+                                            || param.args[0] == null) {
+                                        return;
+                                    }
+                                    collectUnfinishedOrders(
+                                            String.valueOf(param.args[0]));
+                                }
+                            });
+                            hooked = true;
+                            log("CIF deliverResponse hook installed on "
+                                    + responseClass.getName());
+                            break;
+                        }
+                    }
+                    if (hooked) {
+                        break;
+                    }
+                    responseClass = responseClass.getSuperclass();
                 }
                 method.setAccessible(true);
                 XposedBridge.hookMethod(method, new XC_MethodHook() {
@@ -1703,6 +1998,42 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                                     + " headers=" + abbreviate(String.valueOf(headers), 900));
                         } catch (Throwable throwable) {
                             log("volley probe failed: " + throwable);
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        try {
+                            if (!getSettings().purgeFailedCards) {
+                                return;
+                            }
+                            Object request = param.args[0];
+                            Object url = XposedHelpers.callMethod(request, "getUrl");
+                            if (url == null
+                                    || !String.valueOf(url)
+                                            .contains(TRANSIT_ORDER_URL_FRAGMENT)) {
+                                return;
+                            }
+                            Object response = param.getResult();
+                            if (response == null) {
+                                return;
+                            }
+                            Object entity = XposedHelpers.callMethod(response, "getEntity");
+                            Object content = XposedHelpers.callMethod(entity, "getContent");
+                            java.io.ByteArrayOutputStream buffer =
+                                    new java.io.ByteArrayOutputStream();
+                            byte[] chunk = new byte[4096];
+                            int read;
+                            java.io.InputStream stream = (java.io.InputStream) content;
+                            while ((read = stream.read(chunk)) > 0) {
+                                buffer.write(chunk, 0, read);
+                            }
+                            stream.close();
+                            String body = buffer.toString("UTF-8");
+                            log("unfinished-order body " + abbreviate(body, 600));
+                            collectUnfinishedOrders(body);
+                        } catch (Throwable throwable) {
+                            log("unfinished-order capture failed: " + throwable);
                         }
                     }
                 });
@@ -2798,6 +3129,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
         final boolean verboseRtsm;
         final boolean probeHttp;
         final boolean deleteSsd;
+        final boolean purgeFailedCards;
         final boolean fakeDoorkey;
         final boolean probeDoorkey;
         final boolean probeEse;
@@ -2826,6 +3158,8 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
             verboseRtsm = bundle.getBoolean(ModuleSettings.KEY_VERBOSE_RTSM, false);
             probeHttp = bundle.getBoolean(ModuleSettings.KEY_PROBE_HTTP, false);
             deleteSsd = bundle.getBoolean(ModuleSettings.KEY_DELETE_SSD, false);
+            purgeFailedCards = bundle.getBoolean(
+                    ModuleSettings.KEY_PURGE_FAILED_CARDS, false);
             fakeDoorkey = bundle.getBoolean(ModuleSettings.KEY_FAKE_DOORKEY, false);
             probeDoorkey = bundle.getBoolean(ModuleSettings.KEY_PROBE_DOORKEY, false);
             probeEse = bundle.getBoolean(ModuleSettings.KEY_PROBE_ESE, false);

@@ -1014,6 +1014,23 @@ ALL_BOOLEAN_KEYS 误含字符串键导致的 ClassCastException 告警。
   （三星在合作名单内）。雪球/黑狗 = 自有第三方 TSM 平台 → 走独立发卡
   通道 → 不经过三星 SPTSM 的 eSE 白名单 → 可下卡。
 
+### 2.18.2 「清除不可下载卡片」功能与取消订单结论（2026-11-22 深夜）
+
+新开关 `清除不可下载卡片`（purge_failed_cards，默认关）：开启后重试失败卡，
+下载失败时自动执行 `deleteAMSD`（清 eSE + TSM 服务端 SSD，实测 resultCode 0
+success）；同时自动调 `transit/cancelorder` 取消未完成订单。
+
+cancelorder 链路全部打通：从 getunfinishedorder 响应抓 order_no（请求体里带
+tsm_id，泉城通=908），反射走 wl1.x dispatch（apiCode 4021）发原生请求——
+请求格式与钱包原生完全一致，但**服务端始终返回 HTTP 500 PMT5N9999 internal
+server error**（加 20s 延迟避开活动会话也失败）。结论：该订单状态服务端本身
+不可取消（或需钱包原生取消流程之外的服务端操作）。钱包条目属于服务端记录，
+客户端穷尽后仍无法移除。
+
+同时：Provider 新增 set_switch 方法（SHELL_UID 放行），可 `adb shell content
+call` 直接开关调试项，便于远程排障。deliverResponse 钩子沿父类链查找
+（deliverResponse 继承自 volley 请求基类，getDeclaredMethods 拿不到）。
+
 ## 解决状态总结
 
 ### 2026-11-22 实测结果
