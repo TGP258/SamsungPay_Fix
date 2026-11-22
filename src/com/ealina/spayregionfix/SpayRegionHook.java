@@ -64,6 +64,11 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
     private static final String API_REQUESTER_SH =
             "com.samsung.android.spay.vas.transportcard.utils.network.ApiRequesterSH";
     private static final String NETWORK_HELPER = "wl1";
+    /** UnionPay real-name check TSM request (lives in the CUP plugin loader). */
+    private static final String CUP_REAL_NAME_CHECK =
+            "com.samsung.android.spayfw.chn.core.bankcard.cup.tsmrequest.RealNameCheckRequest";
+    private static final String CUP_TSM_HANDLER =
+            "com.samsung.android.spayfw.chn.core.bankcard.cup.CUPTsmHandler";
     private static final String CIF_REQUEST =
             "com.samsung.android.spay.common.volleyhelper.CommonCIFRequest";
     private static final String VOLLEY_NETWORK = "com.android.volley.toolbox.BasicNetwork";
@@ -195,6 +200,8 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
     private static volatile boolean seAgentFilterAnnounced;
     private static final Set<Class<?>> HOOKED_SKMS_HTTP_CLASSES =
             Collections.synchronizedSet(new HashSet<Class<?>>());
+    private static final Set<Class<?>> HOOKED_TOKENV2_CLASSES =
+            Collections.synchronizedSet(new HashSet<Class<?>>());
     private static volatile int skmsHttpLogCount;
     private static volatile boolean seAgentSecurityAnnounced;
     private static volatile boolean eseOpenAnnounced;
@@ -309,6 +316,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
         hookProperties("android.os.SemSystemProperties");
         hookTelephonyCountryIso(loadPackageParam.classLoader);
         installDynamicClassLoaderHooks();
+        tryHookTokenV2Toast(loadPackageParam.classLoader);
 
         tryHookCountrySelector(loadPackageParam.classLoader);
         tryHookRtsmClasses(loadPackageParam.classLoader);
@@ -376,6 +384,135 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
         } catch (Throwable throwable) {
             log("SKMS http probe failed: " + throwable);
         }
+    }
+
+    /**
+     * The UnionPay real-name face verification never launches its UI; the flow
+     * short-circuits into a Toast via TokenV2Utils.s(String). Logging the
+     * message plus the caller stack identifies the gate that suppresses the
+     * face SDK.
+     */
+    private static void tryHookTokenV2Toast(ClassLoader classLoader) {
+        try {
+            Class<?> utils = XposedHelpers.findClassIfExists(
+                    "com.samsung.android.spay.tokenV2.utils.TokenV2Utils", classLoader);
+            if (utils != null && HOOKED_TOKENV2_CLASSES.add(utils)) {
+                hookTokenV2Methods(utils);
+            }
+            /*
+             * VerifyManager.f is the gate that shows 实名认证失败 before the
+             * UnionPay face SDK launches; its class definition is missing from
+             * the local dumps, so hook it blind at runtime.
+             */
+            /*
+             * VerifyManager is intentionally NOT hooked here: resolving it in
+             * the CUP plugin classloader (Vector fires XC_LoadPackage per
+             * classloader) aborts with NoClassDefFoundError on
+             * RealNameCheckRequest$RealNameCheckCallback and crashes the app.
+             * The plugin classes themselves are covered by the dynamic-load
+             * hook for CUP_REAL_NAME_CHECK / CUP_TSM_HANDLER instead.
+             */
+            if (utils == null) {
+                log("TokenV2 probe: no target classes found");
+            }
+        } catch (Throwable throwable) {
+            log("TokenV2 probe failed: " + throwable);
+        }
+    }
+
+    /** Logs every declared method of a small controller/callback class. */
+    private static void hookAllLogged(Class<?> owner) {
+        /*
+         * Per-method guard: some VerifyManager signatures reference
+         * RealNameCheckRequest$RealNameCheckCallback, which only resolves in the
+         * spayfw plugin classloader. Resolving such a parameter type throws
+         * NoClassDefFoundError - hooking those methods crashes the app, so skip
+         * them individually instead of failing the whole probe. Even
+         * getDeclaredMethods() can trigger class verification, hence the
+         * outer guard as well.
+         */
+        try {
+        int installed = 0;
+        int skipped = 0;
+        for (Method method : owner.getDeclaredMethods()) {
+            try {
+                if (method.isSynthetic() || "<init>".equals(method.getName())) {
+                    continue;
+                }
+                method.getParameterTypes();
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        StringBuilder args = new StringBuilder();
+                        for (Object arg : param.args) {
+                            args.append(abbreviate(String.valueOf(arg), 120)).append(' ');
+                        }
+                        log("tokenV2 " + owner.getSimpleName() + "."
+                                + method.getName() + "(" + args.toString().trim() + ")");
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.getResult() != null) {
+                            log("tokenV2 " + owner.getSimpleName() + "."
+                                    + method.getName() + " -> "
+                                    + abbreviate(String.valueOf(param.getResult()), 160));
+                        }
+                    }
+                });
+                installed++;
+            } catch (Throwable unresolvable) {
+                skipped++;
+            }
+        }
+        log("tokenV2 all-method probe on " + owner.getSimpleName()
+                + ": " + installed + " hooked, " + skipped + " skipped");
+        } catch (Throwable verificationFailure) {
+            log("tokenV2 all-method probe aborted on " + owner.getSimpleName()
+                    + ": " + verificationFailure);
+        }
+    }
+
+    private static void hookTokenV2Methods(Class<?> owner) {
+        int installed = 0;
+        for (Method method : owner.getDeclaredMethods()) {
+          try {
+            Class<?>[] parameterTypes = method.getParameterTypes();
+                boolean interesting = "s".equals(method.getName())
+                        && parameterTypes.length == 1
+                        && parameterTypes[0] == String.class;
+                interesting |= "r".equals(method.getName())
+                        && parameterTypes.length == 1
+                        && parameterTypes[0] == Integer.TYPE;
+                interesting |= "q".equals(method.getName())
+                        && parameterTypes.length == 3
+                        && parameterTypes[0] == String.class
+                        && android.app.Activity.class.isAssignableFrom(parameterTypes[1]);
+                if (!interesting) {
+                    continue;
+                }
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        StringBuilder args = new StringBuilder();
+                        for (Object arg : param.args) {
+                            args.append(String.valueOf(arg)).append(' ');
+                        }
+                        log("tokenV2 " + owner.getSimpleName() + "."
+                                + method.getName() + "(" + args.toString().trim()
+                                + ") caller=\n"
+                                + android.util.Log.getStackTraceString(new Throwable()));
+                    }
+                });
+                installed++;
+          } catch (Throwable unresolvable) {
+            // skip methods whose parameter types do not resolve in this loader
+          }
+        }
+        log("TokenV2 probe installed on " + owner.getSimpleName()
+                + ": " + installed + " methods");
     }
 
     /**
@@ -714,6 +851,10 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     hookNetworkHelper(loadedClass);
                 } else if (REQUESTER_HANDLER.equals(name)) {
                     hookRequesterHandler(loadedClass);
+                } else if (CUP_REAL_NAME_CHECK.equals(name)) {
+                    hookAllLogged(loadedClass);
+                } else if (CUP_TSM_HANDLER.equals(name)) {
+                    hookAllLogged(loadedClass);
                 } else if (CIF_REQUEST.equals(name)) {
                     hookCifRequest(loadedClass);
                 } else if (isCifBodyClass(name)) {

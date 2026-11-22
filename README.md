@@ -945,6 +945,32 @@ createAMSD ✓（结果被伪造）→ putKeyARACIns → SPTSM3N2005
   `fake_skms_identity` OFF（attestation 一致性优先）、探针按需。
 - Volley 探针上限 8 → 40。
 
+## 2.17 银行卡实名认证失败根因：银联 TSM 明确拒绝 eSE 型号（2026-11-22 晚）
+
+复现路径（用户手动到人脸同意页，模块自动点击"开始面部验证"）：
+
+```
+VerifyManager.deviceCheckAndEnhanceVerifyUser (YSF_VERIFY)
+→ /cup-adapter/v1/auth/user-status → CA_0000 Success ✓
+→ startRealNameCheck → CUPTsmHandler.realNameCheck
+→ initTsm/bindTsm（银联 TSM 服务绑定）
+→ [CUPTsmHandler] TsmCallback: failed: 1000111207,
+   银联TSM：安全载体型号不支持该业务
+→ RealNameCheckRequest.handleTsmMessage → onFailed
+→ Toast "实名认证失败，请重试。"（人脸界面从未被拉起）
+```
+
+**银联 TSM 服务端按安全载体（eSE）型号白名单直接拒绝**（错误码 1000111207）。
+这不是客户端 bug，也没有客户端伪装空间——eSE 的 CPLC/型号是芯片属性。
+探针期间发现 Wallet 的 CUP 插件（01.01.34）动态加载
+RealNameCheckRequest/CUPTsmHandler，模块已加动态 hook 覆盖（hookAllLogged），
+并在 TokenV2Utils.r/s/q 上挂了运行时探针（见 TokenV2 probe）。
+
+到此，全部失败点收敛为一句话：**三星中国 + 银联的后端都不认这块埃及市场
+S911B 的 eSE**（SPTSM 密钥材料、PMT 服务激活、SKMS attestation、银联 TSM
+安全载体白名单，四处全缺）。客户端穷举完毕，模块的价值在琴岛通（已可用）
+与排障可观测性。
+
 ## 解决状态总结
 
 ### 2026-11-22 实测结果
