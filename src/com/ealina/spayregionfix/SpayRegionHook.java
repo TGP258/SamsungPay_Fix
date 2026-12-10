@@ -1206,10 +1206,6 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                 json.put("root", new org.json.JSONArray(body));
             }
             collectOrdersFrom(json);
-            if (!cancelWorkerStarted) {
-                cancelWorkerStarted = true;
-                startCancelWorker();
-            }
         } catch (Throwable throwable) {
             log("unfinished-order parse failed: " + throwable);
         }
@@ -1236,6 +1232,10 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                     log("purge: queueing cancelorder order_no=" + orderNo
                             + " tsm_id=" + tsmId + " instance_id=" + instanceId);
                     PENDING_CANCEL_ORDERS.add(new String[]{orderNo, tsmId, instanceId});
+                    if (!cancelWorkerStarted) {
+                        cancelWorkerStarted = true;
+                        startCancelWorker();
+                    }
                 }
                 return;
             }
@@ -1289,18 +1289,21 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
             @Override
             public void run() {
                 int waited = 0;
-                while (commonRequesterRef == null && waited < 30000) {
+                while (commonRequesterRef == null && waited < 15000) {
                     try {
-                        Thread.sleep(1000);
+                        Thread.sleep(500);
                     } catch (InterruptedException ignored) {
+                        cancelWorkerStarted = false;
                         return;
                     }
-                    waited += 1000;
+                    waited += 500;
                 }
                 if (commonRequesterRef == null) {
                     log("purge: no CommonRequester instance captured, cancel skipped");
+                    cancelWorkerStarted = false;
                     return;
                 }
+                log("purge: cancel worker started, requester=" + commonRequesterRef.getClass().getName());
                 final Object requester = commonRequesterRef;
                 ClassLoader loader = requester.getClass().getClassLoader();
                 Class<?> helperClass;
@@ -1312,6 +1315,7 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                                     + ".utils.network.ApiRequesterCallback");
                 } catch (Throwable throwable) {
                     log("purge: dispatch classes not found: " + throwable);
+                    cancelWorkerStarted = false;
                     return;
                 }
                 Object proxy = java.lang.reflect.Proxy.newProxyInstance(loader,
@@ -1337,44 +1341,83 @@ public final class SpayRegionHook implements IXposedHookLoadPackage {
                 }
                 if (dispatch == null) {
                     log("purge: wl1.x dispatch not found");
+                    cancelWorkerStarted = false;
                     return;
                 }
-                while (true) {
-                    String[] order;
-                    try {
-                        order = PENDING_CANCEL_ORDERS.poll(
-                                5, java.util.concurrent.TimeUnit.SECONDS);
-                    } catch (InterruptedException ignored) {
-                        return;
-                    }
-                    if (order == null) {
-                        if (PENDING_CANCEL_ORDERS.isEmpty()) {
-                            log("purge: cancel queue drained");
+                log("purge: wl1.x dispatch found, sending cancelorder");
+                try {
+                    while (true) {
+                        String[] order;
+                        try {
+                            order = PENDING_CANCEL_ORDERS.poll(
+                                    5, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException ignored) {
                             return;
                         }
-                        continue;
+                        if (order == null) {
+                            if (PENDING_CANCEL_ORDERS.isEmpty()) {
+                                log("purge: cancel queue drained");
+                                return;
+                            }
+                            continue;
+                        }
+                        try {
+                            // let any in-flight TSM session unwind before cancelling
+                            Thread.sleep(3000);
+                        } catch (InterruptedException ignored) {
+                            return;
+                        }
+                        // Channel 1: PMT transit cancelorder (api 4021, snake_case body)
+                        // This is the channel the Jinan/Qiancheng card uses, primary path.
+                        try {
+                            org.json.JSONObject body = new org.json.JSONObject();
+                            body.put("instance_id", order[2]);
+                            body.put("tsm_id", order[1]);
+                            body.put("order_no", order[0]);
+                            log("purge: PMT cancelorder api=4021 body=" + body);
+                            dispatch.invoke(null, requester, body,
+                                    Integer.valueOf(TRANSIT_CANCEL_ORDER_API_CODE),
+                                    proxy, TRANSIT_CANCEL_ORDER_PATH);
+                        } catch (Throwable throwable) {
+                            Throwable cause = throwable.getCause() == null
+                                    ? throwable : throwable.getCause();
+                            log("purge: PMT cancelorder invoke failed: " + cause);
+                        }
+                        // Channel 2: NFCOS cancelorder (api 4503, camelCase body) - fallback
+                        try {
+                            org.json.JSONObject body = new org.json.JSONObject();
+                            body.put("orderNo", order[0]);
+                            body.put("tsmId", order[1]);
+                            body.put("instanceId", order[2]);
+                            log("purge: NFCOS cancelorder api=4503 body=" + body);
+                            dispatch.invoke(null, requester, body,
+                                    Integer.valueOf(4503), proxy,
+                                    "shpmt/v1/nfcos/biz/cancelorder");
+                        } catch (Throwable throwable) {
+                            Throwable cause = throwable.getCause() == null
+                                    ? throwable : throwable.getCause();
+                            log("purge: NFCOS cancelorder invoke failed: " + cause);
+                        }
+                        // Channel 3: C2S order cancel (api 5017, camelCase body) - fallback
+                        try {
+                            org.json.JSONObject body = new org.json.JSONObject();
+                            body.put("orderNo", order[0]);
+                            body.put("tsmId", order[1]);
+                            body.put("instanceId", order[2]);
+                            log("purge: C2S cancelorder api=5017 body=" + body);
+                            dispatch.invoke(null, requester, body,
+                                    Integer.valueOf(5017), proxy,
+                                    "transcardcmn/v1/c2s/order/cancel");
+                        } catch (Throwable throwable) {
+                            Throwable cause = throwable.getCause() == null
+                                    ? throwable : throwable.getCause();
+                            log("purge: C2S cancelorder invoke failed: " + cause);
+                        }
                     }
-                    try {
-                        // let any in-flight TSM session unwind before cancelling
-                        Thread.sleep(20000);
-                    } catch (InterruptedException ignored) {
-                        return;
-                    }
-                    try {
-                        org.json.JSONObject body = new org.json.JSONObject();
-                        body.put("instance_id", order[2]);
-                        body.put("tsm_id", order[1]);
-                        body.put("order_no", order[0]);
-                        log("purge: invoking cancelorder order_no=" + order[0]
-                                + " tsm_id=" + order[1] + " instance_id=" + order[2]);
-                        dispatch.invoke(null, requester, body,
-                                Integer.valueOf(TRANSIT_CANCEL_ORDER_API_CODE),
-                                proxy, TRANSIT_CANCEL_ORDER_PATH);
-                    } catch (Throwable throwable) {
-                        Throwable cause = throwable.getCause() == null
-                                ? throwable : throwable.getCause();
-                        log("purge: cancelorder invoke failed: " + cause);
-                    }
+                } finally {
+                    // allow a future order to spawn a fresh worker
+                    cancelWorkerStarted = false;
+                    log("purge: cancel worker exiting, flag reset");
                 }
             }
         }, "SpayRegionFix-cancelOrder");

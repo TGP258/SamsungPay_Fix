@@ -1,5 +1,7 @@
 # Device dumps and extracted APK analysis
 .device-analysis/
+decompile/
+backup/
 
 # Build outputs
 build/

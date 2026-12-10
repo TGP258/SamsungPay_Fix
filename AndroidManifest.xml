@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.ealina.spayregionfix"
-    android:versionCode="11"
-    android:versionName="1.9.0">
+    android:versionCode="12"
+    android:versionName="2.2.0">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -12,6 +12,8 @@
         android:allowBackup="false"
         android:hasCode="true"
         android:label="SamsungPayFix"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true">
 
         <activity
@@ -24,9 +26,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity android:name=".ReportActivity" android:exported="false" />
         <activity android:name=".DeveloperActivity" android:exported="false" />
-        
 
         <provider
             android:name=".ModuleSettingsProvider"
@@ -40,7 +40,7 @@
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Fix Samsung Wallet CN region detection and optionally test transit eligibility and RTSM model overrides." />
+            android:value="Samsung Wallet region adaptation: model-spoof identity channels, transit eligibility overrides and RTSM request header control." />
         <meta-data
             android:name="xposedminversion"
             android:value="82" />

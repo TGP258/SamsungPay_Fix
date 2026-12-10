@@ -1,6 +1,6 @@
-# Spay CN Region Fix
+# SamsungPayFix
 
-一个 LSPosed 模块，用于把外版 `SM-S911B`（欧版/埃及 CSC `EGY`）伪装成国行 `SM-S9110`，让 Samsung Wallet 能完成中国区初始化，并尽可能让交通卡走通 RTSM 设备准入。
+SamsungPayFix 是一个 LSPosed 模块，用于将外版 `SM-S911B`（埃及销售代码 `EGY`）伪装为国行 `SM-S9110`，使 Samsung Wallet 完成中国区初始化，并在客户端层面尽可能满足交通卡链路的设备准入条件。
 
 模块分两层：
 
@@ -94,7 +94,7 @@ Wallet 日志里的 `isTransitSupportedCHN()` 在 `5.5.95` 中没有保留可读
 com.samsung.android.spay.vas.transportcard.utils.TransitUtils.L(): boolean
 ```
 
-开关 `Restore China transit entry` 打开后，该方法执行前返回 `true`，恢复交通卡菜单、Deep Link 和部分 Activity 入口。它不会让钱包凭空获得新卡资格。已在实体机验证：
+开关 `Restore China transit entry` 打开后，该方法执行前返回 `true`，恢复交通卡菜单、Deep Link 和部分 Activity 入口。不影响服务端的发卡资格判定。已在实体机验证：
 
 ```text
 SpayRegionFix: TransitUtils.L -> true (experimental setting)
@@ -157,7 +157,7 @@ SpayRegionFix: SKMS jobExecutorManager raw result: true
 
 模块会在开关打开时把首次拿到的原始返回值打印出来，用来确认匹配方式是否正确。若真实返回值是 JSON 之类的复合结构，代码用 `contains` + `replace` 处理，不是全等比较。
 
-## 三、可观测性：先看清服务端到底收到了什么
+## 三、可观测性：服务端请求与响应捕获
 
 伪装要命中，前提是知道请求里到底有什么。开关 `Log RTSM request details` 打开后，模块会打印：
 
@@ -172,7 +172,7 @@ SpayRegionFix: RTSM headers: x-sptsm-model=SM-S911B, x-sptsm-cplc=..., x-sptsm-i
 - `x-sptsm-instance-id`
 - `x-sptsm-imei`
 
-**CPLC 与 IMEI 是绑定真实硬件的标识，模块无法凭空生成合法值。** 这三个输入框的作用是：如果你手上有希望呈现给服务端的值，可以在这里填；否则保持为空，让服务端看到真实值。随意填写通常只会把错误从一种变成另一种。`x-sptsm-imei` 只改写 Wallet 发给服务端的请求头，不会改动设备本身的 IMEI。
+**CPLC 与 IMEI 为绑定真实硬件的标识，模块无法生成合法值。** 这三个输入框的作用是：如果你手上有希望呈现给服务端的值，可以在这里填；否则保持为空，让服务端看到真实值。随意填写通常只会把错误从一种变成另一种。`x-sptsm-imei` 只改写 Wallet 发给服务端的请求头，不会改动设备本身的 IMEI。
 
 ## 四、Hook 总表
 
@@ -228,14 +228,19 @@ spay-region-fix/
 ├── assets/
 │   └── xposed_init
 ├── res/
+│   ├── mipmap-anydpi-v26/       自适应图标（前景/背景分层）
+│   ├── mipmap-*dpi/             各密度启动图标
 │   └── values/
-│       └── arrays.xml
+│       ├── arrays.xml
+│       └── colors.xml
 ├── src/
 │   └── com/ealina/spayregionfix/
 │       ├── ModuleSettings.java
 │       ├── ModuleSettingsProvider.java
-│       ├── SettingsActivity.java
-│       └── SpayRegionHook.java
+│       ├── ThemedActivity.java      主题基类
+│       ├── SettingsActivity.java    主配置页
+│       ├── DeveloperActivity.java   开发者选项页
+│       └── SpayRegionHook.java      Hook 入口
 ├── build.ps1
 └── README.md
 ```
@@ -246,7 +251,7 @@ LSPosed 作用域：
 com.samsung.android.spay
 com.samsung.android.spayfw
 com.samsung.android.samsungpay.gear
-com.skms.android.agent      ← 可选，只有要在 SKMS 进程里观测/放行 eSE 时才需要
+com.skms.android.agent      # 可选：仅在需要观测/放行 SKMS 进程 eSE 时加入
 ```
 
 `com.skms.android.agent` 在 LSPosed 里显示为 `SKMSAgentService`，是系统应用，需要在列表里打开「显示系统应用」才找得到。加进作用域不会影响它的地区/型号判断（模块对 SKMS 只装 eSE 相关 hook）。
@@ -271,7 +276,7 @@ $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 输出：
 
 ```text
-dist/SpayRegionFix-1.7.0.apk
+dist/SamsungPayFix-2.2.0.apk
 ```
 
 构建脚本会在 `.signing/` 中生成并复用本地调试签名，避免每次构建签名变化。`.signing/`、`build/`、`dist/` 不提交到 Git。
@@ -279,12 +284,12 @@ dist/SpayRegionFix-1.7.0.apk
 ## 安装与启用
 
 ```powershell
-adb install -r .\dist\SpayRegionFix-1.7.0.apk
+adb install -r .\dist\SamsungPayFix-2.2.0.apk
 ```
 
 在 LSPosed 中：
 
-1. 启用 `Spay CN Region Fix`。
+1. 启用 `SamsungPayFix`。
 2. 同时勾选 `com.samsung.android.spay`、`com.samsung.android.spayfw`、`com.samsung.android.samsungpay.gear`。
 3. 建议关闭 CSC Changer 对这三个包的作用域，避免多个模块同时改写相同属性。
 4. 强制停止三个应用或重启手机。
@@ -409,18 +414,18 @@ https://api-cn1.mpay.samsung.com.cn/sptsm/v1.0/ota
 
 #### 2.3 真正的根因：本地 SE 操作返回 `90202009`
 
-把 `fake_ese` 关掉（不再把 `90202009` 改写成 `00000001`）后，链路真相暴露：
+关闭 `fake_ese`（不再将 `90202009` 改写为 `00000001`）后，链路实际返回值如下：
 
 ```text
 SpayRegionFix: startScript → code=30000005 message=90202009
 上报服务端: {"action":"SSD_CREATION","result":"90202009"}
 ```
 
-也就是说 **`createAMSD` 在本地 eSE 上根本没有成功**。之前的 `session generate failed` 是下游症状：
+即 **`createAMSD` 在本地 eSE 上并未成功**。之前的 `session generate failed` 是下游症状：
 
 1. `fake_ese` 把 `90202009` 伪造成 `00000001`；
 2. Wallet 据此给服务端回 `SSD_CREATION result=00000001`，服务端记账“安全域已创建”；
-3. 但 eSE 里其实没有 SSD，下一步 `putKeyARACIns` 要往这个不存在的安全域写密钥，服务端建会话失败。
+3. eSE 内实际不存在 SSD，随后 `putKeyARACIns` 需向该不存在的安全域写入密钥，导致服务端建立会话失败。
 
 SKMS 侧日志完整记录了失败位置：
 
@@ -472,7 +477,7 @@ h0.a.c(...)  发送 SE 指令
 
 这也解释了为什么型号伪装之后错误从 `access control failed:SM-S911B` 变成 eSE 层的 `90202009`：服务端准入被绕过了，但下面还有一层靠硬件身份授权的 SE 准入。
 
-#### 2.7 修正：eSE 其实是通的，失败点在 TSM 会话握手
+#### 2.7 修正：eSE 通道正常，失败点在 TSM 会话握手
 
 2026-10-30 直接读了 SemService daemon 的日志（`SEC_ESE` / `SEC_ESE_ServiceManager` 标签），eSE 通道完整走通：
 
@@ -496,7 +501,7 @@ SEC_ESE_ServiceManager: SCRS Version : 0240
 [EseController] Operation done : TRANSIT_ADD
 ```
 
-也就是说，整条链上**根本没有出现任何 TSM/城市卡 applet 的 APDU**——SDK 在「向 TSM 申请会话」这一步就失败了，还没走到 SE 前面。因此 2.5 里「卡点是 eSE 访问控制」的说法需要修正为：
+即整条链路上**未出现任何 TSM/城市卡 applet 的 APDU**——SDK 在「向 TSM 申请会话」这一步就失败了，还没走到 SE 前面。因此 2.5 里「卡点是 eSE 访问控制」的说法需要修正为：
 
 - eSE 打开与通信正常；
 - 卡点是 **TSM 侧无法为这块 SE 生成会话**（`SPTSM3N2005`），因为 SE 里没有该 TSM 的 ARAC/密钥关系，而建立这个关系本身又要先有会话——闭环死锁；
@@ -578,7 +583,7 @@ ApiRequesterSH.v(callback, instanceId, 5, cardNo, TransitAction{...}, "61", 0)
  "respData":null}
 ```
 
-也就是说：**迁移订单被按 `SM-S911B` 这个机型拒了**。而同一台机器在 RTSM 链路上
+即：**迁移订单按 `SM-S911B` 机型被拒绝**。而同一台机器在 RTSM 链路上
 （`x-sptsm-model` 已被模块改写）报的是 `SM-S9110`，两条链路用的是两套设备标识。
 
 完整请求体（模块 `transit send` 探针）：
@@ -792,7 +797,7 @@ A000000870FC000000000034
 ```
 
 **所有交通卡 AID 都声明在 off-host 那一侧，主机侧一个都没有。**
-也就是说三星自己也没把交通卡做成 HCE——它必须跑在 eSE 里。
+即三星未将交通卡实现为 HCE，其必须运行于 eSE 中。
 
 原因不是"没实现"，而是协议本身不允许：
 
@@ -863,10 +868,10 @@ Build.MODEL 早期覆盖同样应用到 `com.skms.android.agent` 进程。实测
 
 流程推进到 TSM 脚本 `createAMSD-putKeyARACIns-init` 后：
 
-1. `createSSD` → 服务端接受（`createAMSD result: resultCode: 0`）✓
+1. `createSSD` → 服务端接受（`createAMSD result: resultCode: 0`）
 2. `putKeyARACIns` → 服务端回 `SPTSM3N2005 "[R-SDK] session generate failed"`，
    `commands:[]`、`existsRecord:false`、`channelType:0` ✗
-3. 清理脚本 `deleteAMSD`（SSD_DELETION）→ 同样 `30999999/90202009` ✗
+3. 清理脚本 `deleteAMSD`（SSD_DELETION）→ 同样返回 `30999999/90202009`
 4. 全程 **0 条 APDU**——客户端根本没机会碰芯片，`sessionKey` 纯客户端生成（32B）。
 
 服务端在"与这块 eSE 建立加密会话"这一步、生成任何命令之前就拒绝，连删除都一样。
@@ -880,12 +885,12 @@ SE 密钥材料，而不是设备型号记录。
 
 ## 2.16 修复收尾：Provider 权限、钱包重注册实验、三墙合一（2026-11-22 晚）
 
-### 修复 1：Provider 拒绝 SKMS 查询（此前 90202009 "时好时坏"的真相）
+### 修复 1：Provider 拒绝 SKMS 查询（90202009 间歇性出现的成因）
 
 `ModuleSettingsProvider.enforceTrustedCaller()` 只放行 spay/spayfw/gear，
 **SKMS 进程（system uid）查询设置被 SecurityException 拒绝** → `fakeSkmsIdentity`
 在 SKMS 进程里永远读到 false。之前 18:05 的"成功"是 SKMS 后端恰好没走白名单校验
-的侥幸。修复：放行 `com.skms.android.agent` 包名与 `Process.SYSTEM_UID`。
+所致；在正常路径下会被拒绝。修复：放行 `com.skms.android.agent` 包名与 `Process.SYSTEM_UID`。
 同时把 `spoofBuildModel()` 改成带 gate 的可重试版本（SKMS 进程每次
 `SemService.open()` 前重试），避免 provider 未就绪时整个进程不被伪装。
 
@@ -894,8 +899,8 @@ SE 密钥材料，而不是设备型号记录。
 hook `h0.a`（SKMS agent 的 HTTP 层），抓到上海通 90202009 的真身：
 
 ```
-STARTATTESTATION    → resultCode 00000001 ✓（第一步成功）
-CONTINUEATTESTATION → resultCode 90202009 ✗（服务端拒绝认证第二步，重试 5 次全败）
+STARTATTESTATION    → resultCode 00000001（第一步成功）
+CONTINUEATTESTATION → resultCode 90202009（服务端拒绝认证第二步，重试 5 次均失败）
 ```
 
 即 SKMS 后端在设备认证（attestation）第二步拒绝这块 eSE，`encryptedAllowList`
@@ -911,7 +916,7 @@ CONTINUEATTESTATION → resultCode 90202009 ✗（服务端拒绝认证第二步
 
 ### 智能门卡失败根因
 
-流程：识别卡 ✓ → `getvcstatus` ✓ → `createvc` ✓ → **写卡请求被服务端拒绝：
+流程：识别卡 → `getvcstatus` → `createvc` 均通过 → **写卡请求被服务端拒绝：
 `PMT3N7116 [-][Remote server] Mobile-NFC service is not activated 460 01`**。
 重注册后依旧 —— PMT 后端按 did（硬件派生）记录 NFC 服务激活状态，而激活
 （spayfw 的 CNVR enrollment：getnewservercertification → sendclientcertification）
@@ -922,7 +927,7 @@ CONTINUEATTESTATION → resultCode 90202009 ✗（服务端拒绝认证第二步
 打开"伪造 eSE 结果码"后流程穿过 SKMS 层，上海通与泉城通**汇合到同一堵墙**：
 
 ```
-createAMSD ✓（结果被伪造）→ putKeyARACIns → SPTSM3N2005
+createAMSD 通过（结果被伪造）→ putKeyARACIns → SPTSM3N2005
 "[R-SDK] session generate failed"，commands:[]、existsRecord:false
 ```
 
@@ -930,7 +935,7 @@ createAMSD ✓（结果被伪造）→ putKeyARACIns → SPTSM3N2005
 | --- | --- | --- |
 | 琴岛通（青岛） | Snowball | **无**（完全可用） |
 | 泉城通（济南） | Kewei → SPTSM | putKeyARACIns session generate |
-| 上海通 | Fudan → SPTSM | 同上（SKMS attestation 之外的第二层） |
+| 上海通 | Fudan → SPTSM | `putKeyARACIns` 会话生成失败（SKMS attestation 之外的第二层） |
 | 智能门卡 | PMT | Mobile-NFC 服务未激活 |
 
 三个失败点同源：**三星中国后端没有这块埃及市场 eSE 的密钥材料/开通记录**
@@ -971,61 +976,58 @@ S911B 的 eSE**（SPTSM 密钥材料、PMT 服务激活、SKMS attestation、银
 安全载体白名单，四处全缺）。客户端穷举完毕，模块的价值在琴岛通（已可用）
 与排障可观测性。
 
-## 2.18 v2.0.0：SamsungPayFix 用户友好版（2026-11-22 晚）
+## 2.18 v2.x：SamsungPayFix 配置界面（2026-11-22 起）
 
-模块更名 SamsungPayFix，设置 UI 重写（HeroUI 风格：深色面板、渐变 hero、
-圆角卡片、三页面结构）：
+模块更名为 SamsungPayFix，设置界面重写为 HeroUI 风格（渐变头部、圆角卡片、
+单一首页 + 开发者选项二级页）：
 
-- **首页**：渐变 hero（当前伪装型号 chip）、设备型号伪装（下拉预设
-  SM-S9110/9160/9180/9210/9260/9280/9310/9380 + 自定义，产品码自动跟随
-  `型号+ZKDCHC`）、快速设置（5 个已证实可发卡的开关，默认开启）、
-  两个二级页面入口、恢复推荐配置按钮。
-- **兼容性报告（二级页）**：发卡服务商实测结果表——
+- **首页**：渐变头部（当前型号、服务区域标识）、设备型号选择（下拉预设
+  SM-S9110/9160/9180/9210/9260/9280/9310/9380 及自定义，产品码自动派生为
+  `型号 + ZKDCHC`）、功能开关组（默认启用已验证配置）、恢复推荐配置按钮、
+  开发者选项入口。
+- **开发者选项（二级页）**：全部诊断开关、请求头覆盖与 SamsungSEAgent 接口枚举。
 
-  | 卡种 | 服务商 | 结果 |
+hook 侧同步支持多型号：属性覆盖、CIF 请求体、RTSM 请求头、产品码均从
+`build_model` 设置动态派生（空值等同 SM-S9110），不再硬编码。Provider 首次读取
+时写入推荐配置（默认开关启用、build_model=SM-S9110），并修复
+ALL_BOOLEAN_KEYS 误含字符串键导致的 ClassCastException。
+构建脚本 d8 改用参数文件，避免类数量增加后命令行超长。
+
+### 2.18.1 双主题与发行渠道调研（2026-11-22）
+
+- 浅色/深色双主题：ThemedActivity 按系统 night mode 切换两套调色板。
+- 修复深色模式下拉菜单背景纯白不可读：spinner 选中项与下拉项按主题着色，
+  popupBackground 跟随主题。
+- 发行渠道对可下卡性的影响（基于公开资料整理）：
+
+  | 卡种 | 发行渠道 | 结论 |
   | --- | --- | --- |
-  | 琴岛通（青岛） | 雪球 Snowball TSM | ✅ 正常下卡 · 刷卡可用 |
-  | 北京市政一卡通 | 黑狗科技 | ✅ 正常下卡 |
-  | 泉城通（济南） | 科翼 Kewei（经三星 SPTSM） | ❌ putKey 会话被拒 |
-  | 上海公共交通卡 | 复旦微 Fudan（经三星 SPTSM） | ❌ 同上 |
-  | 银联银行卡 | 银联 TSM | ❌ 安全载体型号不支持 |
-  | 智能门卡 | PMT | ❌ Mobile-NFC 服务未激活 |
+  | 琴岛通（青岛） | 雪球 Snowball TSM | 可下卡 |
+  | 北京市政一卡通 | 黑狗科技平台 | 可下卡 |
+  | 泉城通（济南） | 科翼 Kewei（经三星 SPTSM） | `putKey` 会话被拒 |
+  | 上海公共交通卡 | 复旦微 Fudan（经三星 SPTSM） | `putKey` 会话被拒 |
 
-- **开发者设置（二级页）**：原有全部调试开关、请求头覆盖与 SEAgent 探测。
+  雪球与黑狗均为第三方 TSM 平台，走独立发卡通道，不经三星 SPTSM 的
+  eSE 白名单校验；科翼与复旦微经三星 SPTSM 下发，需服务端为 eSE 现场生成
+  会话密钥，受限于 eSE 密钥材料归属（详见 2.15）。
 
-hook 侧同步支持多型号：属性覆盖 / CIF 请求体 / RTSM 头 / 产品码全部从
-`build_model` 设置动态派生（空 = SM-S9110），不再写死。Provider 首次读取时
-播种推荐配置（5 开关 ON，build_model=SM-S9110）；同时修复
-ALL_BOOLEAN_KEYS 误含字符串键导致的 ClassCastException 告警。
-构建脚本 d8 改用参数文件（类数量增加后命令行超长）。
+### 2.18.2 「清除不可下载卡片」功能（2026-11-22 起，2026-11-27 修订）
 
-### 2.18.1 双主题 + 服务商调研（2026-11-22 深夜）
+开关 `purge_failed_cards`（默认关）：开启后对失败卡片自动执行 `deleteAMSD`
+（清理 eSE 与 TSM 服务端 SSD，实测 resultCode 0 success），并对未完成订单
+发送取消请求。
 
-- 浅色/深色双主题：ThemedActivity 按系统 night mode 自动切换两套调色板。
-- 修复深色模式下拉菜单纯白不可读：spinner 选中项/下拉项全部主题化
-  （卡片底色圆角 + 主题文字色），popupBackground 跟随主题。
-- 兼容性报告页升级为四档：实测✅（琴岛通、北京一卡通）/ 预测🔷（雪球
-  自有 TSM 通道：深圳通、苏州、武汉通、岭南通、长安通、重庆、大连明珠卡）
-  / 实测❌（SPTSM：泉城通、上海通）/ ❓通道未知需实测（厦门、吉林通、
-  河北、潇湘卡、合肥通、盛京通、哈尔滨、台州、绿城通、常州、南通）。
-- 调研依据：雪球科技 2015 起与深圳通/北京一卡通/武汉通/苏州/重庆合作
-  空中发卡（全国首家），长安通、大连明珠卡为其峰会成员；黑狗科技
-  "城市智慧卡空中发卡可信服务平台"2016 年底在北京市政一卡通上线
-  （三星在合作名单内）。雪球/黑狗 = 自有第三方 TSM 平台 → 走独立发卡
-  通道 → 不经过三星 SPTSM 的 eSE 白名单 → 可下卡。
+取消请求通过三条通道分别尝试，实测服务端响应如下：
 
-### 2.18.2 「清除不可下载卡片」功能与取消订单结论（2026-11-22 深夜）
+| 通道 | apiCode | 端点 | 响应 |
+| --- | --- | --- | --- |
+| PMT transit | 4021 | `payment/v1.0/pmt/transit/cancelorder` | `PMT5N9999` HTTP 500 |
+| NFCOS | 4503 | `shpmt/v1/nfcos/biz/cancelorder` | `5902 Order status is illegal` |
+| C2S order | 5017 | `transcardcmn/v1/c2s/order/cancel` | `TRANSCARD_CMN_0000 Success` |
 
-新开关 `清除不可下载卡片`（purge_failed_cards，默认关）：开启后重试失败卡，
-下载失败时自动执行 `deleteAMSD`（清 eSE + TSM 服务端 SSD，实测 resultCode 0
-success）；同时自动调 `transit/cancelorder` 取消未完成订单。
-
-cancelorder 链路全部打通：从 getunfinishedorder 响应抓 order_no（请求体里带
-tsm_id，泉城通=908），反射走 wl1.x dispatch（apiCode 4021）发原生请求——
-请求格式与钱包原生完全一致，但**服务端始终返回 HTTP 500 PMT5N9999 internal
-server error**（加 20s 延迟避开活动会话也失败）。结论：该订单状态服务端本身
-不可取消（或需钱包原生取消流程之外的服务端操作）。钱包条目属于服务端记录，
-客户端穷尽后仍无法移除。
+C2S（5017）通道返回成功；取消后再次查询 `getunfinishedorder` 返回空对象 `{}`，
+服务端订单已移除。前端卡片条目由钱包本地缓存渲染，服务端订单删除后仍显示，
+需钱包重启或重新同步后刷新。
 
 同时：Provider 新增 set_switch 方法（SHELL_UID 放行），可 `adb shell content
 call` 直接开关调试项，便于远程排障。deliverResponse 钩子沿父类链查找
@@ -1035,13 +1037,15 @@ call` 直接开关调试项，便于远程排障。deliverResponse 钩子沿父�
 
 ### 2026-11-22 实测结果
 
-**琴岛通（青岛）：完全可用** —— 正常下卡、正常模拟刷卡 ✅
-**上海公共交通卡：仍无法正常下载**（错误点待抓日志定位）⚠️
-**泉城通（济南）：`putKeyARACIns` 服务端 `session generate failed`**（见 2.15）❌
-**银行卡银联实名认证：提示人脸识别不通过但不弹人脸界面**（后续修复点）⚠️
+- 琴岛通（青岛）：正常下卡、模拟刷卡可用。
+- 上海公共交通卡：无法下载，`putKeyARACIns` 返回 `session generate failed`（见 2.15）。
+- 泉城通（济南）：同上，服务端 `SPTSM3N2005`（见 2.15）。
+- 银行卡银联实名认证：返回实名认证失败，人脸界面未拉起，根因为银联 TSM
+  安全载体型号白名单拒绝（见 2.17）。
 
-琴岛通能成证明：四通道身份一致 + SKMS 白名单 + eSE 会话整条链路已被打通。
-上海/济南失败属**发卡方 TSM 层差异**（不同城市卡走不同 TSM/密钥体系），逐城排查。
+琴岛通可下卡表明四条身份通道、SKMS 白名单与 eSE 会话链路均已打通；上海与
+泉城通的差异在于发卡渠道经三星 SPTSM 下发，需服务端为当前 eSE 现场生成会话
+密钥，而该外版 eSE 不在其密钥材料覆盖范围内。
 
 ### 问题清单
 
@@ -1055,9 +1059,9 @@ call` 直接开关调试项，便于远程排障。deliverResponse 钩子沿父�
 | eSE 本地 `90202009`（SSD 创建被拒） | **已修复**（根因：SKMS 后端扣发 `encryptedAllowList`；SKMS 进程身份伪装后真实打通，2.14） | 可以（`fake_skms_identity`） |
 | RTSM `SPTSM3N2005 session generate failed` | 泉城通仍有；定性为服务端-SE 密钥材料缺失（2.15） | 不能（服务端 HSM 层） |
 | 服务端 SQL 脏记录导致 createSSD 短路 | 已实现 `delete_ssd_after_failure`，实测 `serviceId` 由空变 `1450011` | 可以 |
-| 银行卡 `CA_1199 / 7061` | 包已安装；实名认证人脸识别不弹界面待修 | 部分可排查 |
+| 银行卡实名认证失败 | 银联 TSM 返回 `1000111207`（安全载体型号不支持，见 2.17） | 不能（银联 TSM 服务端白名单） |
 | 智能门卡入口消失 / 无法添加 | `isSupportDummyKey` 已强制为 true，入口与注册页已验证可达；NFC 模式放行未实测 | 入口与流程可以，真正写卡需实体门禁卡 |
 
 复现步骤与推荐配置见 `REPRODUCE.md`。
 
-本项目的边界是修正错误的地区初始化，并把设备身份伪装到能让服务端重新做准入判断的程度。交通卡（琴岛通）已实际打通。支付卡与交通卡的真实开通仍依赖安全组件、设备证书、卡种元数据、TSM、eSE、厂商签名及服务端授权。模块提供的是「让服务端看到国行设备」的能力，以及「看清服务端收到什么」的可观测性；不应指望它凭空造出真实的服务端资格。
+本项目的边界是修正错误的地区初始化，并把设备身份伪装到能让服务端重新做准入判断的程度。交通卡（琴岛通）已实际打通。支付卡与交通卡的真实开通仍依赖安全组件、设备证书、卡种元数据、TSM、eSE、厂商签名及服务端授权。模块提供的是「让服务端看到国行设备」的能力，以及「看清服务端收到什么」的可观测性；模块无法生成真实的服务端资格。

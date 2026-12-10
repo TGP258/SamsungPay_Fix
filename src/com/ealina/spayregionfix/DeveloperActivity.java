@@ -30,7 +30,7 @@ public final class DeveloperActivity extends ThemedActivity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         hero.addView(title, matchWidthWrapHeight());
         TextView subtitle = new TextView(this);
-        subtitle.setText("调试探针 / 请求头覆盖 / 底层通道。改完重启钱包生效。");
+        subtitle.setText("诊断探针 / 请求头覆盖 / 底层通道。修改后重启钱包生效。");
         subtitle.setTextColor(COLOR_MUTED);
         subtitle.setTextSize(13);
         subtitle.setPadding(0, dp(4), 0, 0);
@@ -45,8 +45,8 @@ public final class DeveloperActivity extends ThemedActivity {
                 "打印 SKMS agent 推给芯片的每条 APDU 及原始应答（明文）。",
                 ModuleSettings.KEY_PROBE_ESE, false);
         addSwitch(card, "跳过 eSE 会话检查",
-                "强制 SemServiceManager.open() 报成功。后续仍跑真实芯片，"
-                        + "失败会下移一层而不是被掩盖。",
+                "强制 SemServiceManager.open() 返回成功。后续仍访问真实芯片，"
+                        + "失败点下移至下一层。",
                 ModuleSettings.KEY_FAKE_ESE_OPEN, false);
 
         addSectionHeading(card, "智能门卡");
@@ -92,7 +92,7 @@ public final class DeveloperActivity extends ThemedActivity {
                 ModuleSettings.KEY_FAKE_SE_AGENT, false);
 
         Button seAgentButton = new Button(this);
-        seAgentButton.setText("探测 SamsungSEAgent（结果输出到 logcat）");
+        seAgentButton.setText("枚举 SamsungSEAgent 接口（输出至 logcat）");
         seAgentButton.setOnClickListener(new android.view.View.OnClickListener() {
             @Override
             public void onClick(android.view.View v) {
@@ -103,7 +103,7 @@ public final class DeveloperActivity extends ThemedActivity {
 
         TextView seAgentHint = new TextView(this);
         seAgentHint.setText("绑定导出的 SamsungSEAgentService 并调用原始 ISseAgentApi "
-                + "事务，只读。");
+                + "事务，只读操作。");
         seAgentHint.setTextColor(COLOR_MUTED);
         seAgentHint.setTextSize(12);
         seAgentHint.setPadding(dp(4), dp(6), dp(4), dp(8));

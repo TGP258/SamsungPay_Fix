@@ -3,6 +3,7 @@ package com.ealina.spayregionfix;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -14,16 +15,17 @@ import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.CompoundButton;
-import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 
 /**
- * Primary page: hero status, model spoof selection, quick settings and the
- * entries into the secondary pages (compatibility report, developer settings).
+ * Primary configuration page: identity model selection, quick toggles and the
+ * entry point to developer settings.
  */
 public final class SettingsActivity extends ThemedActivity {
+    private static final String REPOSITORY_URL = "https://github.com/TGP258/SamsungPay_Fix";
+
     private static final String[][] MODEL_PRESETS = {
             {"SM-S9110", "Galaxy S23"},
             {"SM-S9160", "Galaxy S23+"},
@@ -33,7 +35,7 @@ public final class SettingsActivity extends ThemedActivity {
             {"SM-S9280", "Galaxy S24 Ultra"},
             {"SM-S9310", "Galaxy S25"},
             {"SM-S9380", "Galaxy S25 Ultra"},
-            {"custom", "自定义型号…"},
+            {"custom", "自定义型号"},
     };
 
     private EditText customModelInput;
@@ -54,39 +56,19 @@ public final class SettingsActivity extends ThemedActivity {
         content.addView(buildQuickCard(), matchWidthWrapHeight());
         content.addView(verticalGap(14));
 
-        LinearLayout navRow = new LinearLayout(this);
-        navRow.setOrientation(LinearLayout.HORIZONTAL);
-        View report = buildPillButton("📋 兼容性报告", new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                startActivity(new Intent(SettingsActivity.this, ReportActivity.class));
-            }
-        });
-        report.setLayoutParams(new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        navRow.addView(report);
-        View dev = buildPillButton("🛠 开发者设置", new View.OnClickListener() {
+        View developer = buildPillButton("开发者选项", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startActivity(new Intent(SettingsActivity.this, DeveloperActivity.class));
             }
         });
-        LinearLayout.LayoutParams devParams = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        devParams.leftMargin = dp(12);
-        dev.setLayoutParams(devParams);
-        navRow.addView(dev);
-        content.addView(navRow, matchWidthWrapHeight());
+        content.addView(developer, matchWidthWrapHeight());
         content.addView(verticalGap(14));
 
-        LinearLayout footer = buildCard();
-        TextView footerText = new TextView(this);
-        footerText.setTextColor(COLOR_MUTED);
-        footerText.setTextSize(12);
-        footerText.setText("改任意设置后请强制停止并重新打开三星钱包。\n\n"
-                + "这些开关不会凭空创建 TSM / eSE / 服务端资格。");
-        footer.addView(footerText, matchWidthWrapHeight());
-        content.addView(footer, matchWidthWrapHeight());
+        content.addView(buildNoticeCard(), matchWidthWrapHeight());
+        content.addView(verticalGap(12));
+
+        content.addView(buildRepositoryFooter(), matchWidthWrapHeight());
     }
 
     private View buildHero() {
@@ -107,7 +89,7 @@ public final class SettingsActivity extends ThemedActivity {
         hero.addView(title, matchWidthWrapHeight());
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("三星钱包国行化");
+        subtitle.setText("三星钱包区域适配模块");
         subtitle.setTextColor(0xD9FFFFFF);
         subtitle.setTextSize(14);
         subtitle.setPadding(0, dp(4), 0, dp(14));
@@ -119,8 +101,8 @@ public final class SettingsActivity extends ThemedActivity {
         }
         LinearLayout chips = new LinearLayout(this);
         chips.setOrientation(LinearLayout.HORIZONTAL);
-        chips.addView(buildChip("当前伪装 " + model));
-        chips.addView(buildChip("EG/EGY → CN"));
+        chips.addView(buildChip("当前型号 " + model));
+        chips.addView(buildChip("区域 CHC"));
         hero.addView(chips, matchWidthWrapHeight());
         return hero;
     }
@@ -168,7 +150,7 @@ public final class SettingsActivity extends ThemedActivity {
                 text.setTextSize(dropdown ? 15 : 16);
                 if (dropdown) {
                     GradientDrawable bg = new GradientDrawable();
-                    bg.setColor(darkTheme ? COLOR_CARD : COLOR_CARD);
+                    bg.setColor(COLOR_CARD);
                     bg.setCornerRadius(dp(10));
                     text.setBackground(bg);
                     text.setPadding(dp(14), dp(10), dp(14), dp(10));
@@ -289,40 +271,39 @@ public final class SettingsActivity extends ThemedActivity {
 
     private View buildQuickCard() {
         LinearLayout card = buildCard();
-        card.addView(buildSectionHeader("快速设置"));
+        card.addView(buildSectionHeader("功能开关"));
         TextView hint = new TextView(this);
-        hint.setText("已证实可正常发卡的组合，默认开启");
+        hint.setText("下列组合为已验证配置，默认启用");
         hint.setTextColor(COLOR_MUTED);
         hint.setTextSize(12);
         hint.setPadding(dp(13), 0, 0, dp(8));
         card.addView(hint, matchWidthWrapHeight());
 
         LinearLayout list = buildInnerList();
-        addSwitchRow(list, "恢复中国交通卡入口",
-                "重建交通卡菜单、深链与页面入口",
+        addSwitchRow(list, "交通卡入口重建",
+                "恢复交通卡菜单、深链与页面入口",
                 ModuleSettings.KEY_FAKE_TRANSIT_SUPPORTED, true);
-        addSwitchRow(list, "伪装设备型号（国行）",
-                "四条身份通道全部一致",
+        addSwitchRow(list, "设备型号伪装",
+                "四条身份通道统一为国行型号",
                 ModuleSettings.KEY_FAKE_RTSM_MODEL, true);
-        addSwitchRow(list, "旧卡迁移资格放行",
+        addSwitchRow(list, "旧卡迁移资格",
                 "绕过迁移列表的资格标志位",
                 ModuleSettings.KEY_FAKE_TRANSFER_ELIGIBILITY, true);
-        addSwitchRow(list, "启用智能门卡",
+        addSwitchRow(list, "智能门卡入口",
                 "重建门卡入口与添加流程",
                 ModuleSettings.KEY_FAKE_DOORKEY, true);
-        addSwitchRow(list, "穿越 eSE 会话检查",
-                "90202009 改写为成功，流程穿过 SKMS 层",
+        addSwitchRow(list, "eSE 会话穿透",
+                "将 90202009 结果改写为成功，流程穿透 SKMS 层",
                 ModuleSettings.KEY_FAKE_ESE, true);
-        addSwitchRow(list, "清除不可下载卡片",
-                "开启后重试一次失败的卡：下载失败时自动执行 deleteAMSD，"
-                        + "清掉 eSE 与 TSM 服务端的残留记录。清理完成后建议关闭。"
-                        + "钱包条目可能仍需服务端同步后才消失。",
+        addSwitchRow(list, "失败卡片清理",
+                "下载失败时自动执行 deleteAMSD，清除 eSE 与 TSM 服务器残留记录。"
+                        + "清理完成后建议关闭；钱包条目可能需服务端同步后移除。",
                 ModuleSettings.KEY_PURGE_FAILED_CARDS, false);
         card.addView(list, matchWidthWrapHeight());
 
         LinearLayout.LayoutParams resetParams = matchWidthWrapHeight();
         resetParams.topMargin = dp(12);
-        View reset = buildPillButton("↺ 恢复推荐配置", new View.OnClickListener() {
+        View reset = buildPillButton("恢复推荐配置", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 applyRecommendedDefaults();
@@ -372,5 +353,102 @@ public final class SettingsActivity extends ThemedActivity {
                 preferences.edit().putBoolean(key, isChecked).apply();
             }
         });
+    }
+
+    private View buildNoticeCard() {
+        LinearLayout card = buildCard();
+        TextView message = new TextView(this);
+        message.setTextColor(COLOR_MUTED);
+        message.setTextSize(12);
+        message.setLineSpacing(dp(3), 1f);
+        message.setText("修改配置后需强制停止并重新启动三星钱包方可生效。\n"
+                + "本模块仅调整客户端身份与判定结果，不生成 TSM、eSE 或服务端资格。");
+        card.addView(message, matchWidthWrapHeight());
+        return card;
+    }
+
+    private View buildRepositoryFooter() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(COLOR_CARD);
+        bg.setCornerRadius(dp(24));
+        bg.setStroke(dp(1), COLOR_CARD_STROKE);
+        panel.setBackground(bg);
+        panel.setPadding(dp(18), dp(16), dp(18), dp(16));
+
+        LinearLayout linkRow = new LinearLayout(this);
+        linkRow.setOrientation(LinearLayout.HORIZONTAL);
+        linkRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView badge = new TextView(this);
+        badge.setText("!");
+        badge.setTextColor(0xFFFFFFFF);
+        badge.setTextSize(11);
+        badge.setTypeface(Typeface.DEFAULT_BOLD);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        ring.setColor(COLOR_ACCENT);
+        badge.setBackground(ring);
+        LinearLayout.LayoutParams badgeParams =
+                new LinearLayout.LayoutParams(dp(18), dp(18));
+        badgeParams.rightMargin = dp(10);
+        linkRow.addView(badge, badgeParams);
+
+        TextView link = new TextView(this);
+        link.setText("项目仓库与更新");
+        link.setTextColor(COLOR_TEXT);
+        link.setTextSize(14);
+        link.setTypeface(Typeface.DEFAULT_BOLD);
+        linkRow.addView(link, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView arrow = new TextView(this);
+        arrow.setText("›");
+        arrow.setTextColor(COLOR_MUTED);
+        arrow.setTextSize(18);
+        linkRow.addView(arrow, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        linkRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                            Uri.parse(REPOSITORY_URL)));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+        panel.addView(linkRow, matchWidthWrapHeight());
+
+        TextView url = new TextView(this);
+        url.setText(REPOSITORY_URL);
+        url.setTextColor(COLOR_ACCENT);
+        url.setTextSize(12);
+        LinearLayout.LayoutParams urlParams = matchWidthWrapHeight();
+        urlParams.leftMargin = dp(28);
+        urlParams.topMargin = dp(2);
+        panel.addView(url, urlParams);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(COLOR_CARD_STROKE);
+        LinearLayout.LayoutParams dividerParams =
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        dividerParams.topMargin = dp(14);
+        dividerParams.bottomMargin = dp(12);
+        panel.addView(divider, dividerParams);
+
+        TextView license = new TextView(this);
+        license.setTextColor(COLOR_MUTED);
+        license.setTextSize(11);
+        license.setLineSpacing(dp(3), 1f);
+        license.setText("开源协议：GNU General Public License v3.0（GPL-3.0）\n"
+                + "声明：本模块仅用于个人设备的学习与研究，旨在修正地区初始化与客户端"
+                + "判定逻辑。使用者需自行承担合规与设备风险；作者不对任何设备损坏、"
+                + "数据丢失或账号异常承担责任。");
+        panel.addView(license, matchWidthWrapHeight());
+        return panel;
     }
 }
