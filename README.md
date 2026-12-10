@@ -3,7 +3,7 @@
 ![platform](https://img.shields.io/badge/LSPosed-API%2093-1428A0)
 ![android](https://img.shields.io/badge/Android-16%2B-3DDC84)
 ![oneui](https://img.shields.io/badge/One%20UI-8%2B-1428A0)
-![license](https://img.shields.io/badge/license-GPL--3.0-blue)
+![license](https://img.shields.io/badge/license-MIT-green)
 
 通过 LSPosed 修正 Samsung Wallet 的服务区域判定，并在客户端层面补齐交通卡链路的
 设备身份信息，使外版 Galaxy 设备能够完成中国区初始化。
@@ -61,7 +61,7 @@
 
 ```bash
 # 1. 安装
-adb install -r SamsungPayFix-2.3.0.apk
+adb install -r SamsungPayFix-2.3.1.apk
 
 # 2. 在 LSPosed 中启用模块，勾选作用域：
 #    com.samsung.android.spay
@@ -125,16 +125,22 @@ Wallet `5.5.95`，Framework `16.5.79`。
 | 上海公共交通卡 | 失败 | `putKeyARACIns` → `SPTSM3N2005 session generate failed` |
 | 泉城通（济南） | 失败 | 同上，服务端 `SPTSM3N2005` |
 | 银行卡实名认证 | 失败 | 银联 TSM `1000111207`（安全载体型号不支持） |
-| 智能门卡 | 入口可用 | 写卡需实体门禁卡，未做完整验证 |
+| 智能门卡 | 未通过 | 仅入口可显示，无法完成卡片复制；写卡流程未验证通过 |
 
-### 可下卡与不可下卡的差别
+### 下卡结果差异的来源
 
-差异不在「卡属于哪家 TSM」，而在下卡流程是否需要服务端为当前 eSE **现场生成会话
-密钥**：
+在相同设备与相同账号条件下，各交通卡的最终表现并不一致。比对 dex 中的发卡方实现后，
+差异集中在「下卡流程是否需要服务端为当前 eSE 生成会话密钥」这一环节：
 
-- 琴岛通、北京一卡通：密钥关系已存在于 eSE，或走 app2app 预发卡，不触发建域流程。
-- 上海通、泉城通：经三星 SPTSM 下发，需 `createAMSD → putKeyARACIns`；服务端拒绝为
-  外版 eSE 生成会话（返回 `SPTSM3N2005`，且 `commands=[]`，未下发任何 APDU）。
+- 琴岛通、北京市政一卡通：卡片与 eSE 的密钥关系已建立，或经 app2app 预发卡完成下发，
+  流程中不涉及安全域重建；本机实测下卡成功、模拟刷卡可用。
+- 上海公共交通卡、泉城通：由发卡方经三星 SPTSM 下发，流程包含
+  `createAMSD` 与 `putKeyARACIns` 两步。执行至密钥注入时，服务端返回
+  `SPTSM3N2005`（`session generate failed`），且该次响应未携带任何 APDU 指令，
+  表明会话在服务端侧即未建立，客户端尚未触及芯片。
+
+据此，当前可判断客户端侧的入口、迁移与身份四通道已不构成阻塞；剩余限制位于服务端
+的密钥材料覆盖范围，不再由客户端行为决定。
 
 完整证据链与代码级对照见逆向库的
 [eSE 链路](https://github.com/TGP258/OneUI_Wallet_Reverse/blob/main/docs/04-ese-chain.md)
@@ -158,6 +164,7 @@ Wallet `5.5.95`，Framework `16.5.79`。
 ```text
 .
 ├── AndroidManifest.xml
+├── LICENSE                      MIT
 ├── assets/xposed_init
 ├── res/
 │   ├── mipmap-anydpi-v26/        自适应图标（前景/背景分层）
@@ -208,4 +215,17 @@ $env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
 
 ## 许可
 
-GPL-3.0。
+本项目以 MIT License 发布，完整条款见 [LICENSE](LICENSE)。可自由使用、修改、合并、
+分发与再许可，仅需保留版权声明与许可声明；软件按「现状」提供，不含任何担保。
+
+```text
+Copyright (c) 2026 TGP258
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, subject to inclusion of the above copyright notice
+and this permission notice in all copies or substantial portions of the
+Software.
+```

@@ -107,7 +107,7 @@ if (-not (Test-Path -LiteralPath $keystore)) {
     if ($LASTEXITCODE -ne 0) { throw "keytool failed" }
 }
 
-$output = Join-Path $dist "SamsungPayFix-2.3.0.apk"
+$output = Join-Path $dist "SamsungPayFix-2.3.1.apk"
 
 & (Join-Path $buildTools.FullName "apksigner.bat") sign `
     --ks $keystore --ks-key-alias $alias `

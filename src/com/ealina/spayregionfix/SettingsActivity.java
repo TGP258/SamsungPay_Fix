@@ -444,7 +444,7 @@ public final class SettingsActivity extends ThemedActivity {
         license.setTextColor(COLOR_MUTED);
         license.setTextSize(11);
         license.setLineSpacing(dp(3), 1f);
-        license.setText("开源协议：GNU General Public License v3.0（GPL-3.0）\n"
+        license.setText("开源协议：MIT License\n"
                 + "声明：本模块仅用于个人设备的学习与研究，旨在修正地区初始化与客户端"
                 + "判定逻辑。使用者需自行承担合规与设备风险；作者不对任何设备损坏、"
                 + "数据丢失或账号异常承担责任。");
